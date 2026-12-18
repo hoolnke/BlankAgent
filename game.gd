@@ -1,0 +1,281 @@
+extends RefCounted
+
+signal produced(index, path, gains, automatic, critical)
+signal effect(kind)
+signal changed
+
+var cfg = JSON.parse_string(FileAccess.get_file_as_string("res://data/config.json"))
+var tech = JSON.parse_string(FileAccess.get_file_as_string("res://data/tech.json"))
+var data = {
+	"started": false, "levels": {}, "stock": [0.0, 0.0], "hz": 2.0,
+	"bugs": 0, "sources": {}, "lost": [0.0, 0.0], "recycled": [0.0, 0.0],
+	"thoughts": 0, "recursions": 0, "deduced": [0, 0], "learning": 0.0,
+	"bag": {}, "placed": {}, "focus": -1, "boards": [],
+	"running": -1, "elapsed": 0.0, "ticks": 0, "dead": false, "lock": 0.0
+}
+var speed = 1.0
+var skip_loss = false
+var force_thought = false
+var offline = false
+
+func _init():
+	data.hz = cfg.base_hz
+	for i in 2:
+		data.boards.append({"selection": [], "target": [], "progress": [], "last":[0.0,0.0], "count":0})
+
+func level(key):
+	return data.levels.get(key, 0)
+
+func grid():
+	return 1 + level("感知+")
+
+func required():
+	return mini(grid(), 1 + level("新世界"))
+
+func board_count():
+	return 1 + level("多线程")
+
+func change_level(key, amount):
+	var entry = tech[key]
+	if amount > 0 and entry.need > data.bugs:
+		return
+	if key == "新世界" and not level("感知+"):
+		return
+	var old_size = grid()
+	var old_count = required()
+	data.levels[key] = clampi(level(key) + amount, 0, int(entry.max))
+	if not level("感知+"):
+		data.levels["新世界"] = 0
+	if old_size != grid() or old_count != required():
+		stop()
+		for board in data.boards:
+			board.selection.clear()
+			board.target.clear()
+	if not level("循环") or data.running >= board_count():
+		stop()
+	if not level("死循环"):
+		data.dead = false
+		data.lock = 0.0
+	if key == "内存" and used_memory() > capacity():
+		data.placed.clear()
+	changed.emit()
+
+func item(key):
+	if not data.placed.has(key):
+		return 0
+	return data.bag[key].rank
+
+func capacity():
+	return 1000 * level("内存")
+
+func used_memory():
+	var used = 0
+	for key in data.placed:
+		used += int(cfg.items[key].bytes) * ((1 << item(key)) - 1)
+	return used
+
+func grant(key, count):
+	if not data.bag.has(key):
+		data.bag[key] = {"rank":1, "copies":0}
+		count -= 1
+	data.bag[key].copies += count
+	changed.emit()
+
+func merge(key):
+	if not data.bag.has(key):
+		return
+	var bag = data.bag[key]
+	var price = 1 << bag.rank
+	if bag.rank >= cfg.items[key].max or bag.copies < price:
+		return
+	if item(key) and used_memory() + price * cfg.items[key].bytes > capacity():
+		return false
+	bag.rank += 1
+	bag.copies -= price
+	changed.emit()
+	return true
+
+func occupied(except = ""):
+	var cells = {}
+	for key in data.placed:
+		if key != except:
+			for tile in cfg.items[key].tiles:
+				cells[data.placed[key] + Vector2i(tile[0],tile[1])] = key
+	return cells
+
+func place(key, origin, focus):
+	if not data.bag.has(key):
+		return "先在调试软件中获取知识"
+	var cells = occupied(key)
+	for tile in cfg.items[key].tiles:
+		var pos = origin + Vector2i(tile[0],tile[1])
+		if cells.has(pos) or pos.x < 0 or pos.y < 0 or pos.x >= cfg.test_grid[0] or pos.y >= cfg.test_grid[1]:
+			return "格子已占用或超出范围"
+	if not item(key) and used_memory() + cfg.items[key].bytes * ((1 << data.bag[key].rank) - 1) > capacity():
+		return "内存不足，请升级「内存」"
+	if key == "过拟合" and data.focus < 0:
+		data.focus = focus
+	data.placed[key] = origin
+	changed.emit()
+	return ""
+
+func add_bug(source, count = 1):
+	data.bugs += count
+	data.sources[source] = data.sources.get(source, 0) + count
+
+func yield_before_loss(kind, points):
+	var exponent = 1.0 - 0.25 / (1.0 + log(maxf(2.0, data.hz) / 2.0) / log(10.0))
+	var mastery = 1.0 + data.learning + data.deduced[kind]
+	var extra = data.recycled[kind]
+	if level("错误经验"):
+		extra += data.bugs * 0.05
+	var amp = 1.2 if data.dead else 1.0
+	var scale_value = 0.0
+	if kind == 0:
+		for key in ["感知","基本功"]:
+			mastery += cfg.mastery[key] * level(key)
+		extra += level("重影") + 5 * level("聚集")
+		extra *= 1 + level("输出")
+		amp *= 1 + level("繁衍")
+		scale_value = points + pow(extra, exponent)
+	else:
+		for key in ["联想","延伸","编织"]:
+			mastery += cfg.mastery[key] * level(key)
+		scale_value = pow(1 + level("平行线") + extra, exponent)
+	if item("过拟合"):
+		mastery *= maxf(0.0, 1.0 + item("过拟合") * (1.0 if data.focus == kind else -0.5))
+	var iterations = cfg.iterations[kind]
+	return sqrt(mastery) * scale_value * amp * iterations * iterations
+
+func settle(index, path, automatic):
+	var kind = int(path.size() == 2)
+	var gains = [0.0, 0.0]
+	var highest = kind
+	if kind == 0 and required() >= 2 and randf() < 0.05 * item("幻觉"):
+		highest = 1
+		effect.emit("幻觉")
+	for r in highest + 1:
+		var gross = yield_before_loss(r, path.size())
+		var loss = 0.0 if skip_loss else minf(data.bugs, gross)
+		gains[r] = gross - loss
+		if level("废物利用"):
+			data.recycled[r] += (floor((data.lost[r]+loss)/10000.0) - floor(data.lost[r]/10000.0)) * 0.01
+		data.lost[r] += loss
+	var thought = level("思考") > 0 and (force_thought or randf() < 0.05 * (level("思考") + level("反思")))
+	if thought:
+		var times = 1 + (floori(data.bugs / 100.0) if item("缺陷美") else 0)
+		gains[kind] += times * maxi(1, level("总结") * 2)
+		for i in times:
+			effect.emit("思考")
+			data.thoughts += 1
+			if level("反向推导") and data.thoughts % 50 == 0:
+				data.deduced[kind] += 10
+			if level("反思") and randf() < cfg.reflect_bug_chance:
+				add_bug("反思")
+	for r in 2:
+		if item("近似值") and gains[r] > 0:
+			var unit = pow(10, item("近似值") - 1)
+			gains[r] = ceil(gains[r] / unit) * unit
+		if offline:
+			gains[r] *= 0.5
+		data.stock[r] += gains[r]
+	var rank = item("自迭代")
+	if rank:
+		var learned = 0.0002 * pow(2, rank - 1) * (2 if rank == 10 else 1)
+		var old = floori(data.learning + 1e-9)
+		data.learning += learned
+		if floori(data.learning + 1e-9) > old:
+			add_bug("自迭代")
+	data.boards[index].last = gains
+	data.boards[index].count += 1
+	if not offline:
+		produced.emit(index, path.duplicate(), gains, automatic, thought)
+
+func select(index, point):
+	if speed == 0 or index == data.running or index >= board_count() or point < 0 or point >= grid()*grid():
+		return
+	var board = data.boards[index]
+	if board.selection.has(point):
+		return
+	board.selection.append(point)
+	if board.selection.size() == required():
+		board.target = board.selection.duplicate()
+		board.selection.clear()
+		data.started = true
+		settle(index, board.target, false)
+
+func stop():
+	if data.running >= 0:
+		data.boards[data.running].progress.clear()
+	data.running = -1
+	data.ticks = 0
+	data.elapsed = 0.0
+	data.dead = false
+	data.lock = 0.0
+
+func toggle(index):
+	if data.lock > 0 or not level("循环") or data.boards[index].target.is_empty():
+		return
+	if data.running == index:
+		stop()
+	elif data.running == -1:
+		data.running = index
+		data.boards[index].selection.clear()
+	changed.emit()
+
+func dead_loop():
+	if level("死循环") and data.running >= 0 and data.lock <= 0:
+		data.dead = not data.dead
+		data.lock = 180.0 if data.dead else 0.0
+		changed.emit()
+
+func stage():
+	var n = 0
+	while n < 5 and data.ticks >= pow(5, n+1):
+		n += 1
+	return n
+
+func interval():
+	var factor = 1.0
+	if level("内存记忆"):
+		factor -= (0.25 + 0.05 * (level("内存记忆") - 1)) * stage() / 5.0
+	return cfg.loop_interval * factor / (1.0 + level("指令优化") * 0.2)
+
+func tick():
+	var index = data.running
+	var board = data.boards[index]
+	data.ticks += 1
+	var code = item("代码优化")
+	var expected = cfg.code_click_factor * code * code
+	var extra = floori(expected) + int(randf() < fmod(expected,1.0))
+	var available = board.target.size() - board.progress.size() - 1
+	if code < 5:
+		extra = mini(extra, available)
+	if extra:
+		effect.emit("代码优化")
+		if level("无限递归"):
+			while randf() < clampf(cfg.recursive_chance,0,0.9999):
+				extra += 1
+				effect.emit("无限递归")
+				data.recursions += 1
+				if data.recursions % 100 == 0:
+					add_bug("无限递归")
+	for i in 1 + extra:
+		board.progress.append(board.target[board.progress.size()])
+		if board.progress.size() == board.target.size():
+			settle(index, board.progress, true)
+			board.progress.clear()
+			if code < 5:
+				break
+
+func advance(seconds):
+	if data.running < 0 or seconds <= 0:
+		return
+	data.elapsed += seconds
+	data.lock = maxf(0, data.lock - seconds)
+	# Keep unprocessed time for the following frame.
+	var steps = 0
+	while data.elapsed >= interval() and steps < 400:
+		data.elapsed -= interval()
+		tick()
+		steps += 1

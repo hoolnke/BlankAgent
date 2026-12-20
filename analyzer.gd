@@ -22,6 +22,7 @@ var resource_slots = {}
 var moving_resource = -1
 var drag_offset = Vector2.ZERO
 var analyzer_origin = Vector2.ZERO
+var simulation_paused = false
 
 func reset_analysis():
 	analysis = {"page":0, "current":0, "chosen":[0], "pins":[], "order":[],
@@ -224,7 +225,8 @@ func monitor(rect,wide):
 		return
 	var a = game.attributes(r,game.required())
 	var details = "熟练度 %s    额外规模 %s    增幅 ×%s    迭代 %s" % [number(a.mastery),number(a.extra),number(a.amp),number(a.iterations)]
-	label(details,x,y+6,14,DIM,w-94)
+	label(details,x,y+6,14,DIM,w-181)
+	button(Rect2(right-176,y,80,30),"计算器",Callable(self,"open_calculator").bind(r),false,true,"查看完整公式与来源")
 	button(Rect2(right-90,y,90,30),"收起公式" if opt.formula else "展开公式",option.bind("formula",not opt.formula))
 	if opt.formula:
 		var scale_text = "(%s + %s^%.4f)" % [game.required(),number(a.extra),a.exponent] if r==0 else "(1 + %s)^%.4f" % [number(a.extra),a.exponent]

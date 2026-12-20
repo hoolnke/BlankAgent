@@ -1,7 +1,7 @@
-extends "res://effects.gd"
+extends "res://calculator.gd"
 
 const MIN_SIZE = [Vector2(192,180),Vector2(680,528),Vector2(572,542),
-	Vector2(493,593),Vector2(516,538),Vector2(286,250),Vector2(286,250),Vector2(730,605)]
+	Vector2(493,610),Vector2(516,538),Vector2(286,250),Vector2(286,250),Vector2(730,605),Vector2(760,600)]
 const ICON_SIZE = Vector2(86,84)
 const GRID = Vector2(96,96)
 const ORIGIN = Vector2(12,46)
@@ -12,6 +12,9 @@ var waiting = 0.0
 var test_mode = false
 var selected_icons = []
 var icon_stack = []
+var icon_from = {}
+var icon_motion = 0.0
+var reset_target = 0
 var preview = Rect2()
 var corner = Vector2.ZERO
 var pointer = Vector2.ZERO
@@ -60,12 +63,13 @@ func reset_layout():
 	var rects = [
 		Rect2(128,64,minf(w,480),240), Rect2(x,64,minf(1200,size.x-x-30),minf(800,size.y-86)),
 		Rect2(320,124,900,650),Rect2(190,82,640,720),Rect2(340,128,720,540),
-		Rect2(128,324,w,480),Rect2(410,240,640,480),Rect2(240,90,1200,800)]
+		Rect2(128,324,w,480),Rect2(410,240,640,480),Rect2(240,90,1200,800),
+		Rect2((size-Vector2(1400,900)).max(Vector2.ZERO)/2,Vector2(1400,900))]
 	order = ["资源","科技树","点阵 01"]
 	icon_stack = TITLES.duplicate()
 	var rows = maxi(1,floori((size.y-ORIGIN.y)/GRID.y))
 	var index = 0
-	for i in [0,1,2,3,4,7,5,6]:
+	for i in [0,1,2,3,4,7,8,5,6]:
 		var id = TITLES[i]
 		icons[id] = ORIGIN+Vector2(floori(float(index)/rows),index%rows)*GRID
 		windows[id] = {"r":rects[i],"mini":false,"max":false}
@@ -78,7 +82,70 @@ func fit_windows():
 		r.size = r.size.max(MIN_SIZE[TITLES.find(id)]).min(size)
 		r.position = r.position.clamp(Vector2(80-r.size.x,0), Vector2(size.x-80,size.y-HEADER))
 		windows[id].r = r
-		icons[id] = icons[id].clamp(Vector2.ZERO,size-ICON_SIZE)
+	align_icons()
+
+func last_cell():
+	return ((size-ICON_SIZE-ORIGIN)/GRID).floor().max(Vector2.ZERO)
+
+func align_icons():
+	if icons.is_empty():
+		return
+	var occupied = {}
+	var displaced = []
+	var last = last_cell()
+	for id in icon_stack:
+		var cell = ((icons[id]-ORIGIN)/GRID).round().clamp(Vector2.ZERO,last)
+		if occupied.has(cell):
+			displaced.append(id)
+		else:
+			occupied[cell] = id
+			icons[id] = ORIGIN + cell*GRID
+	for id in displaced:
+		var nearest = Vector2.ZERO
+		var distance = INF
+		for x in int(last.x)+1:
+			for y in int(last.y)+1:
+				var cell = Vector2(x,y)
+				var d = icons[id].distance_squared_to(ORIGIN+cell*GRID)
+				if not occupied.has(cell) and d < distance:
+					nearest = cell
+					distance = d
+		occupied[nearest] = id
+		icons[id] = ORIGIN + nearest*GRID
+
+func icon_position(id):
+	if dragging == "icon" and drag_data.has(id):
+		return icons[id]+preview.position
+	if icon_motion > 0 and icon_from.has(id):
+		return icons[id].lerp(icon_from[id],pow(icon_motion/0.1,2))
+	return icons[id]
+
+func drag_icons(delta):
+	var low = Vector2(-INF,-INF)
+	var high = Vector2(INF,INF)
+	for id in drag_data:
+		low = low.max(ORIGIN-icons[id])
+		high = high.min(ORIGIN+last_cell()*GRID-icons[id])
+	preview.position = delta.clamp(low,high)
+
+func drop_icons(pos):
+	var delta = pos-drag_origin
+	drag_icons(delta if delta.length()>4 else Vector2.ZERO)
+	var shift = preview.position.snapped(GRID)
+	icon_from = icons.duplicate()
+	var targets = {}
+	for id in drag_data:
+		icon_from[id] += preview.position
+		targets[icons[id]+shift] = id
+	# Walk back through overlapping selections to the first vacated cell.
+	if shift != Vector2.ZERO:
+		for id in icons:
+			if drag_data.has(id):
+				icons[id] += shift
+			else:
+				while targets.has(icons[id]):
+					icons[id] -= shift
+	icon_motion = 0.1
 
 func sync_windows():
 	if game.board_count()==2 and not order.has("点阵 02"):
@@ -91,9 +158,13 @@ func sync_windows():
 	reveal_tabs()
 
 func restack():
-	if display_options.pinned and order.has(ANALYZER):
-		order.erase(ANALYZER)
-		order.append(ANALYZER)
+	var pinned = []
+	for id in order:
+		if (id==ANALYZER and display_options.pinned) or (id==CALCULATOR and calc_pinned):
+			pinned.append(id)
+	for id in pinned:
+		order.erase(id)
+		order.append(id)
 
 func open_window(id):
 	windows[id].mini = false
@@ -110,10 +181,15 @@ func maximize(id):
 	windows[id].max = not windows[id].max
 
 func close_app(id):
+	if id==CALCULATOR:
+		calc_page_change(0)
 	order.erase(id)
 
-func pin():
-	display_options.pinned = not display_options.pinned
+func pin(id):
+	if id==CALCULATOR:
+		calc_pinned = not calc_pinned
+	else:
+		display_options.pinned = not display_options.pinned
 	restack()
 
 func draw_window(id):
@@ -138,10 +214,11 @@ func draw_window(id):
 	if game.level("微观世界"):
 		right-=34
 		button(Rect2(right,y+2,32,32),"−",minimize.bind(id),false,true,"最小化")
-	if id==ANALYZER:
+	if id in [ANALYZER,CALCULATOR]:
 		right-=34
-		button(Rect2(right,y+2,32,32),"",pin,display_options.pinned,true,"取消置顶" if display_options.pinned else "置顶")
-		var c = INK if display_options.pinned else GREEN
+		var pinned = calc_pinned if id==CALCULATOR else display_options.pinned
+		button(Rect2(right,y+2,32,32),"",pin.bind(id),pinned,true,"取消置顶" if pinned else "置顶")
+		var c = INK if pinned else GREEN
 		var p = Vector2(right+16,y+16)
 		draw_line(p-Vector2(5,7),p+Vector2(5,-7),c,2)
 		draw_line(p-Vector2(7,0),p+Vector2(7,0),c,2)
@@ -156,6 +233,7 @@ func draw_window(id):
 		"知识库": library(w,h-HEADER)
 		"调试": debug_view(w,h-HEADER)
 		"系统": settings(w,h-HEADER)
+		CALCULATOR: calculator_view(w,h-HEADER)
 		ANALYZER:
 			analyzer_origin = offset
 			analyzer_view(w,h-HEADER)
@@ -172,7 +250,7 @@ func icon_visible(id):
 	return not id.begins_with("点阵") or (order.has(id) and windows[id].mini)
 
 func draw_icon(id):
-	var pos = icons[id]
+	var pos = icon_position(id)
 	var r = Rect2(pos,ICON_SIZE)
 	var selected_icon = selected_icons.has(id)
 	var over = r.has_point(hover) and top_at(hover)==""
@@ -220,6 +298,10 @@ func _draw():
 	if menu.x>=0:
 		fill(Rect2(menu,Vector2(152,49)),PANEL,EDGE)
 		label("暂无可用操作",menu.x+19,menu.y+13,14,DIM)
+	if reset_target:
+		draw_reset()
+	elif calc_dialog_active():
+		draw_calc_dialog()
 	var act=action_at(hover)
 	if act and act[2] and not dragging:
 		var width = minf(size.x-8,face.get_string_size(act[2],0,-1,14).x+24)
@@ -262,6 +344,8 @@ func top_at(pos):
 	return ""
 
 func select_icon(id):
+	icon_motion = 0.0
+	preview = Rect2()
 	dragging="icon"
 	drag_id=id
 	if not selected_icons.has(id):
@@ -273,10 +357,8 @@ func select_icon(id):
 	icon_stack.append(id)
 
 func release(pos):
-	if dragging=="icon" and drag_origin.distance_to(pos)>4:
-		for id in selected_icons:
-			icons[id]=(icons[id]-ORIGIN).snapped(GRID)+ORIGIN
-		fit_windows()
+	if dragging=="icon":
+		drop_icons(pos)
 	elif dragging=="resize":
 		windows[drag_id].r=preview
 		fit_windows()
@@ -288,6 +370,17 @@ func release(pos):
 	held.clear()
 
 func _input(event):
+	if reset_target or calc_dialog_active():
+		if event is InputEventKey and event.pressed and event.keycode==KEY_ESCAPE:
+			reset_target = 0
+			close_calc_dialog()
+		if event is InputEventMouseButton and event.pressed:
+			var modal_action = action_at(event.position/scale)
+			if event.button_index==1 and modal_action and modal_action[1].is_valid():
+				modal_action[1].call()
+			elif event.button_index in [4,5]:
+				scroll_choices(1 if event.button_index==5 else -1)
+		return
 	if event is InputEventKey and event.pressed and event.keycode==KEY_ESCAPE:
 		menu=Vector2(-1,-1)
 	if event is InputEventMouseMotion:
@@ -306,6 +399,10 @@ func _input(event):
 	if not game.data.started:
 		if event.button_index==1 and pos.distance_to(size/2)<=game.cfg.point_radius*game.cfg.hit_scale:
 			game.select(0,0)
+		return
+	if top_at(pos)==CALCULATOR and calculator_input(event,pos-frame(CALCULATOR).position-Vector2(0,HEADER)):
+		if event.button_index==1:
+			open_window(CALCULATOR)
 		return
 	if event.button_index==2:
 		menu=pos.min(size-Vector2(152,49))
@@ -367,8 +464,7 @@ func drag(pos,alt):
 			if game.level("连续"):
 				touch_point(pos,drag_data)
 		"icon":
-			for id in selected_icons:
-				icons[id]=(drag_data[id]+delta).clamp(Vector2.ZERO,size-ICON_SIZE)
+			drag_icons(delta)
 		"box":
 			preview=Rect2(drag_origin,delta).abs()
 			selected_icons.clear()
@@ -449,6 +545,7 @@ func repeat_upgrade(dt):
 		held.next+=1/speed
 
 func _process(delta):
+	icon_motion = maxf(0,icon_motion-delta)
 	var now=Time.get_ticks_msec()
 	var elapsed=(now-last_time)*0.001 if last_time else delta
 	last_time=now
@@ -459,7 +556,7 @@ func _process(delta):
 	stage_flash=maxf(0,stage_flash-delta)
 	sound.enabled=prefs["音效"]
 	repeat_upgrade(delta)
-	if waiting>0:
+	if waiting>0 and not simulation_paused:
 		game.offline=true
 		var chunk=minf(300*game.interval(),waiting)
 		game.advance(chunk)
@@ -480,27 +577,102 @@ func _process(delta):
 		save_slot(false)
 	queue_redraw()
 
-func slot_path():
-	return user_file("slot_"+str(slot)+".bin")
+func slot_path(id=slot):
+	return user_file("slot_"+str(id)+".bin")
+
+func write_state(id,state):
+	var path = slot_path(id)
+	var file = FileAccess.open(path+".tmp",FileAccess.WRITE)
+	if not file:
+		notify_user("存档写入失败")
+		return false
+	file.store_var(state)
+	file.flush()
+	var ok = file.get_error()==OK
+	file.close()
+	if not ok or DirAccess.rename_absolute(ProjectSettings.globalize_path(path+".tmp"),ProjectSettings.globalize_path(path))!=OK:
+		notify_user("保存失败")
+		return false
+	return true
+
+func ask_reset(id):
+	reset_target = id
+	actions.clear()
+
+func cancel_reset():
+	reset_target = 0
+	actions.clear()
+
+func draw_reset():
+	actions.clear()
+	fill(Rect2(Vector2.ZERO,size),Color(0,0,0,0.68))
+	var p = (size-Vector2(454,192))/2
+	fill(Rect2(p,Vector2(454,192)),PANEL,EDGE)
+	label("清零存档 %d 的游玩进度？" % reset_target,p.x+24,p.y+19,20,AMBER)
+	label("资源、科技、知识和历史记录将永久清除。",p.x+24,p.y+61,15,TEXT)
+	label("保留桌面布局、设置和模拟方案。此操作无法撤销。",p.x+24,p.y+88,14,DIM)
+	button(Rect2(p.x+195,p.y+133,103,36),"取消",cancel_reset)
+	button(Rect2(p.x+309,p.y+133,123,36),"确认清零",confirm_reset)
+
+func confirm_reset():
+	var id = reset_target
+	reset_target = 0
+	actions.clear()
+	if id not in [1,2,3]:
+		return
+	var state = {}
+	if id==slot:
+		remember_tree()
+		state = {"windows":windows.duplicate(true),"prefs":prefs,"icons":icons,"stack":icon_stack,
+			"analysis":analysis,"calculator":calc_save(),"trees":tab_states}
+	else:
+		if not FileAccess.file_exists(slot_path(id)):
+			notify_user("存档 %d 已是空白" % id)
+			return
+		var file = FileAccess.open(slot_path(id),FileAccess.READ)
+		if not file:
+			notify_user("读取失败，已取消清零")
+			return
+		state = file.get_var()
+		file.close()
+		if not state is Dictionary or state.get("version") not in [1,2] or not state.get("windows") is Dictionary or not state.get("icons") is Dictionary or not state.get("prefs") is Dictionary:
+			notify_user("无法识别存档，已取消清零")
+			return
+	for win in state.windows.values():
+		win.mini = false
+	var clean = {"version":2,"data":Game.new().data,"at":Time.get_unix_time_from_system(),
+		"order":["资源","科技树","点阵 01"],"tabs":[0],"windows":state.windows,
+		"prefs":state.prefs,"icons":state.icons,"trees":state.get("trees",{}),
+		"stack":state.get("stack",TITLES.duplicate()),"calculator":state.get("calculator",{})}
+	var preferences = state.get("analysis",{}).duplicate(true)
+	preferences["current"] = 0
+	preferences["chosen"] = [0]
+	preferences["order"] = []
+	preferences["closed"] = []
+	clean["analysis"] = preferences
+	if not write_state(id,clean):
+		return
+	if id==slot:
+		var ignore_loss = game.skip_loss
+		var force = game.force_thought
+		var previous_speed = calc_speed if simulation_paused else game.speed
+		load_slot()
+		game.skip_loss = ignore_loss
+		game.force_thought = force
+		game.speed = previous_speed if previous_speed>0 else 1.0
+		focus_kind = 0
+	else:
+		notify_user("存档 %d 已清零" % id)
 
 func save_slot(show_message=true):
 	remember_tree()
 	game.stats.snapshot(game.data,true)
-	var path=slot_path()
-	var file=FileAccess.open(path+".tmp",FileAccess.WRITE)
-	if not file:
-		notify_user("存档写入失败")
-		return false
 	var state = {"version":2,"data":game.data,"windows":windows,"icons":icons,
 		"order":order,"tabs":tab_order,"prefs":prefs,"at":Time.get_unix_time_from_system(),
 		"waiting":waiting,"stats":game.stats.save(),"analysis":analysis,"trees":tab_states,
 		"tab":tab,"unread":unread,"item":item_key,"stack":icon_stack}
-	file.store_var(state)
-	file.flush()
-	var ok=file.get_error()==OK
-	file.close()
-	if not ok or DirAccess.rename_absolute(ProjectSettings.globalize_path(path+".tmp"),ProjectSettings.globalize_path(path))!=OK:
-		notify_user("保存失败")
+	state["calculator"] = calc_save()
+	if not write_state(slot,state):
 		return false
 	var cfg = ConfigFile.new()
 	cfg.set_value("save","slot",slot)
@@ -513,6 +685,10 @@ func save_slot(show_message=true):
 	return true
 
 func load_slot():
+	reset_target=0
+	icon_motion=0.0
+	simulation_paused=false
+	actions.clear()
 	game=Game.new()
 	game.produced.connect(produce)
 	game.changed.connect(sync_windows)
@@ -528,6 +704,9 @@ func load_slot():
 	item_key="代码优化"
 	dragging=""
 	held.clear()
+	auto_delay=0.0
+	tab_flash=0.0
+	note_time=0.0
 	selected_icons.clear()
 	menu=Vector2(-1,-1)
 	board_areas.clear()
@@ -557,6 +736,9 @@ func load_slot():
 		order=saved.order
 		tab_order=saved.tabs
 		icon_stack=saved.get("stack",icon_stack)
+		for id in TITLES:
+			if not icon_stack.has(id):
+				icon_stack.append(id)
 		tab_states=saved.get("trees",{})
 		unread=saved.get("unread",[])
 		item_key=saved.get("item",item_key)
@@ -581,6 +763,7 @@ func load_slot():
 	game.stats.clock=display_options.clock
 	game.stats.period=display_options.interval
 	game.stats.restore(saved.get("stats",{}),game.data)
+	calc_restore(saved.get("calculator",{}))
 	finish_flights()
 	fit_windows()
 	sync_windows()
@@ -602,6 +785,7 @@ func _notification(what):
 	if what==NOTIFICATION_APPLICATION_FOCUS_OUT:
 		held.clear()
 		dragging=""
+		preview=Rect2()
 		moving_resource=-1
 	if what==NOTIFICATION_WM_CLOSE_REQUEST and not test_mode:
 		save_slot(false)

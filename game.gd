@@ -130,29 +130,59 @@ func add_bug(source, count = 1, index = -1):
 		stats.totals[2].count += 1
 		bug_acquired.emit(count)
 
-func attributes(kind, points):
+func learning_step(rank):
+	if rank <= 0:
+		return 0.0
+	return 0.0002 * pow(2, rank - 1) * (2 if rank >= 10 else 1)
+
+func active_learning():
+	return data.learning if item("自迭代") else 0.0
+
+func learning_gap():
+	return floor(data.learning + 1e-9) + 1.0 - data.learning
+
+func attributes(kind, points, adjustments = {}, sources = null):
 	var exponent = 1.0 - 0.25 / (1.0 + log(maxf(2.0, data.hz) / 2.0) / log(10.0))
-	var mastery = 1.0 + data.learning + data.deduced[kind]
+	var mastery = 1.0 + active_learning() + data.deduced[kind]
 	var extra = data.recycled[kind]
-	if level("错误经验"):
-		extra += data.bugs * 0.05
+	var experience = data.bugs * 0.05 if level("错误经验") else 0.0
+	extra += experience
 	var amp = 1.2 if data.dead else 1.0
-	var scale_value = 0.0
+	var keys = ["感知","基本功"] if kind == 0 else ["联想","延伸","编织"]
+	if sources != null:
+		sources["M"] = {"基础":1.0,"自迭代":active_learning(),"反向推导":data.deduced[kind]}
+		sources["B"] = {"废物利用":data.recycled[kind],"错误经验":experience}
+		sources["I"] = {"死循环":amp}
+	for key in keys:
+		var amount = cfg.mastery[key] * level(key)
+		mastery += amount
+		if sources != null:
+			sources.M[key] = amount
 	if kind == 0:
-		for key in ["感知","基本功"]:
-			mastery += cfg.mastery[key] * level(key)
 		extra += level("重影") + 5 * level("聚集")
 		extra += level("输出")
 		amp *= 1 + level("繁衍")
-		scale_value = points + pow(extra, exponent)
+		if sources != null:
+			sources.B.merge({"重影":level("重影"),"聚集":5*level("聚集"),"输出":level("输出")})
+			sources.I["繁衍"] = 1 + level("繁衍")
 	else:
-		for key in ["联想","延伸","编织"]:
-			mastery += cfg.mastery[key] * level(key)
-		scale_value = pow(1 + level("平行线") + extra, exponent)
+		extra += level("平行线")
+		if sources != null:
+			sources.B["平行线"] = level("平行线")
 	if item("过拟合"):
-		mastery *= maxf(0.0, 1.0 + item("过拟合") * (1.0 if data.focus == kind else -0.5))
+		var multiplier = maxf(0.0, 1.0 + item("过拟合") * (1.0 if data.focus == kind else -0.5))
+		mastery *= multiplier
+		if sources != null:
+			sources.M["×过拟合"] = multiplier
 	var iterations = cfg.iterations[kind]
-	return {"mastery":mastery, "extra":extra + (level("平行线") if kind else 0),
+	if adjustments:
+		mastery = adjustments.get("M", mastery)
+		extra = adjustments.get("B", extra)
+		amp = adjustments.get("I", amp)
+		iterations = adjustments.get("C", iterations)
+		exponent = adjustments.get("X", exponent)
+	var scale_value = points + pow(extra, exponent) if kind == 0 else pow(1 + extra, exponent)
+	return {"mastery":mastery, "extra":extra, "scale":scale_value,
 		"amp":amp, "iterations":iterations, "exponent":exponent,
 		"gross":sqrt(mastery) * scale_value * amp * iterations * iterations}
 
@@ -199,7 +229,7 @@ func settle(index, path, automatic, source = "手动"):
 		data.stock[r] += gains[r]
 	var rank = item("自迭代")
 	if rank:
-		var learned = 0.0002 * pow(2, rank - 1) * (2 if rank == 10 else 1)
+		var learned = learning_step(rank)
 		var old = floori(data.learning + 1e-9)
 		data.learning += learned
 		if floori(data.learning + 1e-9) > old:

@@ -275,6 +275,7 @@ func place_at(origin):
 
 func remove_item():
 	game.data.placed.erase(item_key)
+	game.changed.emit()
 
 func merge_item():
 	if not game.merge(item_key):
@@ -313,7 +314,14 @@ func library(w,h):
 				draw_rect(r,AMBER,false,2)
 	var base = h-161
 	label(item_key+"    Lv. "+str(bag.rank)+"     "+str(int(item.bytes))+" B / 份",175,base,15,GREEN)
-	info(item.desc,175,base+29,w-192,3)
+	if item_key == "自迭代":
+		var equipped = game.item(item_key)
+		var status = "已装备" if equipped else "未装备 · 未生效"
+		label("%s    累计 %.4f    生效 %.4f" % [status,d.learning,game.active_learning()],175,base+26,14,AQUA,w-192)
+		label("每次 +%.4f    距下个 Bug %.4f" % [game.learning_step(equipped),game.learning_gap()],175,base+50,14,TEXT,w-192)
+		label("累计产生 %d Bug    每满 1 熟练度产生 1 Bug" % d.sources.get("自迭代",0),175,base+73,13,DIM,w-192)
+	else:
+		info(item.desc,175,base+29,w-192,3)
 	for tile in item.tiles:
 		fill(Rect2(21+tile[0]*16,h-106+tile[1]*16,13,13),AQUA)
 	if item_key=="过拟合":
@@ -336,7 +344,7 @@ func debug_view(w,h):
 	label("模拟速度",18,18,15,DIM)
 	var x=110
 	for speed in [0,0.5,1,5,20]:
-		button(Rect2(x,13,64,32),"暂停" if speed==0 else str(speed)+"×",func():game.speed=speed,game.speed==speed)
+		button(Rect2(x,13,64,32),"暂停" if speed==0 else str(speed)+"×",func():game.speed=speed,game.speed==speed,not simulation_paused)
 		x+=69
 	label("Bug    "+str(d.bugs),18,70,16,AMBER)
 	x=158
@@ -366,6 +374,9 @@ func debug_view(w,h):
 	for source in d.sources:
 		sources.append(source+" "+str(d.sources[source]))
 	label("Bug 来源    "+"   ".join(sources),18,506,13,DIM,w-36)
+	label("清零进度",18,540,14,AMBER)
+	for target in range(1,4):
+		button(Rect2(107+(target-1)*116,533,106,32),"存档 "+str(target),Callable(self,"ask_reset").bind(target))
 
 func settings(w,h):
 	var y=18

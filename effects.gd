@@ -1,6 +1,6 @@
 extends "res://apps.gd"
 
-const TITLES = ["资源","科技树","知识库","调试","系统","点阵 01","点阵 02",ANALYZER]
+const TITLES = ["资源","科技树","知识库","调试","系统","点阵 01","点阵 02",ANALYZER,CALCULATOR]
 const HEADER = 36
 const ICON_CENTER = Vector2(43,31)
 var windows = {}

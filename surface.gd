@@ -9,6 +9,7 @@ const RED = Color("ff6371")
 const RES_COLORS = [GREEN,AQUA,RED]
 const RES_NAMES = ["点","线","Bug"]
 const ANALYZER = "资源分析器"
+const CALCULATOR = "资源计算器"
 const AMBER = Color("ffc989")
 const EDGE = Color("285240")
 const PANEL = Color("0a1915")
@@ -69,6 +70,8 @@ func hint(rect, content):
 func glyph(id,p,c):
 	var lines = []
 	match id:
+		CALCULATOR:
+			label("ƒ(x)",p.x-17,p.y-13,19,c,34,1)
 		ANALYZER:
 			lines=[[-13,11,-13,-11],[-13,11,13,11],[-10,4,-4,-3,2,1,11,-10]]
 			draw_circle(p+Vector2(11,-10),2.4,c)

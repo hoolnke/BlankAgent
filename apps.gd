@@ -1,9 +1,6 @@
-extends "res://surface.gd"
-
-const Game = preload("res://game.gd")
-var game = Game.new()
+extends "res://analyzer.gd"
 var sound = preload("res://sound.gd").new()
-var prefs = {"吸附":true,"飘字":true,"自动粒子":true,"音效":true,"扫描线":true,"背景":0}
+var prefs = {"缩放":100,"飞行动画":true,"吸附":true,"飘字":true,"自动粒子":true,"音效":true,"扫描线":true,"背景":0}
 var displayed = [0.0,0.0]
 var slot = 1
 var tab = 0
@@ -22,7 +19,6 @@ var drag_origin = Vector2.ZERO
 var drag_data
 var board_areas = {}
 var background_colors = [Color("050e0c"),Color("010503"),Color("0c161e"),Color("18201e")]
-var history = []
 var tabs = ["点","线","Bug"]
 
 func notify_user(message):
@@ -32,103 +28,197 @@ func notify_user(message):
 func info(content,x,y,w,lines=3):
 	draw_multiline_string(face,Vector2(x,y+face.get_ascent(14)),content,0,w,14,lines,DIM)
 
+var resource_centers = {}
+var icon_flash = [0.0,0.0,0.0]
+var switch_flash = [0.0,0.0]
+var stage_flash = 0.0
+var stage_seen = 0
+var tab_states = {}
+var unread = []
+var tab_flash = 0.0
+var tab_width = 0.0
+var held = {}
+var auto_paths = {}
+var bug_flash = 0.0
+const SIZES = [75,90,100,110,125,150]
+
+func resource_layout(w,h):
+	var ids = game.stats.seen
+	var vertical = w < 3.2*h or w < ids.size()*152 or ids.size()<2
+	var step = (h-8 if vertical else w-12)/maxi(1,ids.size())
+	for i in ids.size():
+		var r = ids[i]
+		resource_centers[r] = Vector2(27,4+step*(i+0.5)) if vertical else Vector2(22+i*step,h/2)
+	return vertical
+
 func resources(w,h):
-	var d = game.data
-	var step = (w-32)/3.0
-	for i in 3:
-		var x = 16+step*i
-		var c = [GREEN,AQUA,AMBER][i]
-		label(["点","线","Bug"][i],x,15,14,c)
-		label(number(displayed[i]) if i<2 else str(d.bugs),x,38,23,c,step-6,0,mono)
-		if i:
-			draw_line(Vector2(x-10,17),Vector2(x-10,67),EDGE)
-	var y = h-28
-	label("频率  "+number(d.hz)+" Hz",16,y,13,DIM)
-	label("结算  "+str(d.boards[0].count+d.boards[1].count),w-185,y,13,DIM,167,2)
-	if h >= 136:
-		var points = PackedVector2Array()
-		for i in history.size():
-			points.append(Vector2(w-16-(history.size()-1-i)*(w-32)/60.0,y-9-history[i]*(h-118)))
-		draw_line(Vector2(16,y-9),Vector2(w-16,y-9),EDGE)
-		if points.size()>1:
-			draw_polyline(points,GREEN,1.5,true)
+	var vertical = resource_layout(w,h)
+	var ids = game.stats.seen
+	var width = w if vertical else (w-12)/maxi(1,ids.size())
+	for r in ids:
+		var p = resource_centers[r]
+		var c = RES_COLORS[r]
+		var pulse = icon_flash[r]
+		if pulse > 0:
+			draw_circle(p,12+pulse*3,Color(c,0.18*pulse),true,-1,true)
+		resource_shape(r,p,7+2*pulse,-0.65,c.lerp(Color.WHITE,pulse))
+		var count = number(displayed[r]) if r<2 else str(game.data.bugs)
+		var x = p.x+17
+		if vertical and w>=300:
+			label(RES_NAMES[r],x,p.y-11,15,c)
+			label(count,x+46,p.y-17,24,TEXT,w-202,0,mono)
+			label(rate_text(r),w-116,p.y-11,16,c,96,2,mono)
+		else:
+			label(count,x,p.y-20,16,TEXT,width-44,0,mono)
+			label(rate_text(r),x,p.y+1,13,c,width-44,0,mono)
+		hint(Rect2(p.x-15,p.y-20,width-20,40),RES_NAMES[r]+"    "+rate_hint(r))
 
 func point_pos(rect,point):
 	if game.grid() == 1:
 		return rect.get_center()
-	var gap = minf(rect.size.x,rect.size.y)*0.55
+	var gap = minf(game.cfg.board.max_gap,minf(rect.size.x,rect.size.y)*0.55)
 	return rect.get_center()+Vector2(point%2-0.5,floori(point/2.0)-0.5)*gap
+
+func radius(area):
+	return clampf(game.cfg.point_radius*minf(area.size.x,area.size.y)/331.0,5,16)
+
+func nearest_point(area,pos):
+	if not area.has_point(pos):
+		return -1
+	var nearest = -1
+	var dist = radius(area)*game.cfg.hit_scale
+	for i in game.grid()*game.grid():
+		var d = point_pos(area,i).distance_to(pos)
+		if d < dist:
+			nearest = i
+			dist = d
+	return nearest
+
+func toggle_loop(index):
+	var old = game.data.running
+	game.toggle(index)
+	if old != game.data.running:
+		if old>=0:
+			switch_flash[old] = 0.2
+		if game.data.running>=0:
+			switch_flash[index] = 0.2
+		stage_seen = 0
+		stage_flash = 0.0
 
 func board_view(w,h,index):
 	var d = game.data
 	var b = d.boards[index]
 	var auto = index == d.running
 	var sel = b.progress if auto else b.selection
-	label("%d × %d" % [game.grid(),game.grid()],18,13,15,GREEN)
-	label("选点  %d / %d" % [sel.size(),game.required()],85,13,14,DIM)
-	label("循环中" if auto else "手动",w-122,13,14,AQUA if auto else DIM,104,2)
-	var area = Rect2(16,46,w-32,h-115)
+	var compact = w<450 or h<330
+	var footer = 56 if compact else 73
+	var area = Rect2(14,40,w-28,h-40-footer)
 	board_areas[index] = area
-	fill(area,Color("06120e"),EDGE)
-	var center = area.get_center()
-	for x in range(-int(area.size.x/48),int(area.size.x/48)+1):
-		for y in range(-int(area.size.y/48),int(area.size.y/48)+1):
-			draw_circle(center+Vector2(x,y)*24,1,Color("183629"))
-	for a in [-1,1]:
-		for bsign in [-1,1]:
-			var corner = center + Vector2(a,bsign)*area.size*0.5
-			draw_line(corner,corner-Vector2(14*a,0),GREEN,2)
-			draw_line(corner,corner-Vector2(0,14*bsign),GREEN,2)
+	label("%d × %d" % [game.grid(),game.grid()],18,9,15,GREEN)
+	label("选点  %d / %d" % [sel.size(),game.required()],85,10,14,DIM)
+	label("循环中" if auto else "手动",w-122,10,14,AQUA if auto else DIM,104,2)
+	fill(area,Color("030906"),EDGE)
+	var rad = radius(area)
+	var over = nearest_point(area,hover) if not auto else -1
+	if not auto and sel.size() and over>=0 and not sel.has(over):
+		draw_line(point_pos(area,sel[0]),point_pos(area,over),Color(GREEN,0.4),1.6*rad,true)
+	var completed = auto_paths.get(index,{})
+	if auto and completed and completed.path.size()==2:
+		draw_line(point_pos(area,completed.path[0]),point_pos(area,completed.path[1]),GREEN,1.6*rad,true)
 	for i in game.grid()*game.grid():
-		var p = point_pos(area,i)
-		var over = p.distance_to(hover) < game.cfg.point_radius*game.cfg.hit_scale and not auto
-		draw_arc(p,18 if over else 15,0,TAU,40,GREEN if over or sel.has(i) else EDGE,1,true)
-		glow(p,game.cfg.point_radius,AQUA if sel.has(i) else GREEN)
+		var chosen = sel.has(i) and completed.is_empty()
+		var c = Color("ffe550") if chosen else (Color("c8ffcd") if over==i else GREEN)
+		var factor = 1.25 if chosen else (1.15 if over==i else 1.0)
+		draw_circle(point_pos(area,i),rad*factor,c,true,-1,true)
 	if not auto:
 		actions.append([area,Callable(self,"start_drawing").bind(index),""])
-	label("+"+number(b.last[0])+" 点   +"+number(b.last[1])+" 线",16,h-56,14,TEXT,w-165)
-	if auto:
-		label("%.3f s    记忆 %d/5" % [game.interval(),game.stage()],16,h-33,12,AQUA)
-	else:
-		label("已结算  "+str(b.count),16,h-33,12,DIM)
+	if not compact:
+		var space = w-(249 if auto and game.level("死循环") else 151)
+		label("+"+number(b.last[0])+" 点   +"+number(b.last[1])+" 线",16,h-61,14,TEXT,space)
+		if auto:
+			var base = game.stats.click_rate(0)
+			var extra = game.stats.click_rate(1)
+			label(number(base+extra)+" 次/s",16,h-32,14,AQUA)
+			hint(Rect2(14,h-35,109,27),"基础 "+number(base)+"    额外 "+number(extra)+" 次/s")
+		else:
+			label("已结算  "+str(b.count),16,h-32,13,DIM)
+		if game.level("内存记忆"):
+			var stage = game.stage() if auto else 0
+			for i in 5:
+				var color = GREEN if i<stage else EDGE
+				if auto and stage_flash>0 and i<stage:
+					color = color.lerp(Color.WHITE,absf(sin(stage_flash*16)))
+				fill(Rect2(126+i*13,h-27,9,9),color)
 	if game.level("循环"):
-		var free = d.running < 0 or auto
-		var caption = "暂停循环" if auto else ("开始循环" if free else "循环占用")
-		button(Rect2(w-132,h-51,116,32),caption,game.toggle.bind(index),auto,free and not b.target.is_empty() and d.lock<=0)
+		var enabled = not b.target.is_empty() and d.lock<=0
+		var rect = Rect2(w-132,h-footer/2.0-17,116,34)
+		button(rect,"停止循环" if auto else "开始循环",toggle_loop.bind(index),auto,enabled)
+		if switch_flash[index]>0:
+			var c = Color(Color.WHITE if auto else GREEN,switch_flash[index]*5)
+			draw_rect(rect,c,false,2)
 		if auto and game.level("死循环"):
-			var locked = d.lock>0
-			var text = "%d s" % ceili(d.lock) if locked else ("解除锁定" if d.dead else "死循环")
-			button(Rect2(w-235,h-51,92,32),text,game.dead_loop,d.dead,not locked)
+			var text = "%d s" % ceili(d.lock) if d.lock>0 else ("解除锁定" if d.dead else "死循环")
+			button(Rect2(w-235,rect.position.y,92,34),text,game.dead_loop,d.dead,d.lock<=0)
 	if auto:
-		fill(Rect2(16,h-69,(w-32)*minf(1,d.elapsed/game.interval()),2),AQUA)
+		fill(Rect2(14,area.end.y,area.size.x*minf(1,d.elapsed/game.interval()),2),AQUA)
+		if stage_flash>0:
+			var phase = 1-stage_flash/0.6
+			var pos = area.position+Vector2(phase*(area.size.x-58),0)
+			draw_line(pos,pos+Vector2(58,0),GREEN,2)
+
+func remember_tree():
+	tab_states[tab] = {"zoom":zoom,"pan":pan,"selected":selected}
+
+func restore_tree(id):
+	tab = id
+	var state = tab_states.get(id,{"zoom":1.0,"pan":Vector2.ZERO,"selected":["感知+","循环","异常"][id]})
+	zoom = state.zoom
+	pan = state.pan
+	selected = state.selected
 
 func choose_tab(id):
-	tab = id
-	pan = Vector2.ZERO
-	selected = ["感知+","循环","异常"][id]
+	remember_tree()
+	restore_tree(id)
+	unread.erase(id)
 	dragging = "tab"
 	drag_data = id
+
+func reveal_tabs():
+	for id in [1,2]:
+		var unlocked = game.data.started if id==1 else (game.data.bugs>0 or game.stats.seen.has(2))
+		if unlocked and not tab_order.has(id):
+			tab_order.append(id)
+			unread.append(id)
+			tab_flash = 1.2
 
 func select_tech(key):
 	selected = key
 	dragging = "pan"
 	drag_data = pan
 
-func upgrade(key,delta):
-	game.change_level(key,delta)
-	sound.play("升级")
+func begin_upgrade(key,amount,rect):
+	game.change_level(key,amount)
+	held = {"key":key,"delta":amount,"rect":rect,"window":drag_id,"age":0.0,"next":0.4}
 
 func tech_view(w,h):
 	var d = game.data
-	var tw = (w-36)/3.0
-	for i in 3:
+	tab_width = minf(126,(w-28)/tab_order.size())
+	for i in tab_order.size():
 		var id = tab_order[i]
-		button(Rect2(14+i*(tw+4),13,tw,32),tabs[id]+"科技",choose_tab.bind(id),tab==id)
-	tree_area = Rect2(14,55,w-28,h-225)
+		var rect = Rect2(14+i*tab_width,10,tab_width-3,38)
+		var active = id==tab
+		fill(rect,INK if active else Color("10291f"),GREEN if active else EDGE)
+		resource_shape(id,rect.get_center(),7,-0.7)
+		if unread.has(id):
+			draw_circle(rect.end-Vector2(11,27),3+absf(sin(tab_flash*10))*2,AMBER)
+		actions.append([rect,choose_tab.bind(id),tabs[id]+"科技"])
+	var side = clampf(w*0.29,212,350)
+	tree_area = Rect2(14,47,w-side-36,h-61)
 	fill(tree_area,INK,EDGE)
+	fill(Rect2(15+tab_order.find(tab)*tab_width,46,tab_width-5,3),INK)
 	actions.append([tree_area,Callable(self,"start_pan"),""])
-	var cols = maxi(2,int((tree_area.size.x-12)/145))
-	var cell = Vector2((tree_area.size.x-14)/cols,clampf((tree_area.size.y-20)/4.0,64,94))*zoom
+	var cols = maxi(1,int((tree_area.size.x-12)/(145*zoom)))
+	var cell = Vector2(minf((tree_area.size.x-14)/cols,178*zoom),84*zoom)
 	var keys = []
 	for key in game.tech:
 		if game.tech[key].tab == tab:
@@ -162,13 +252,18 @@ func tech_view(w,h):
 			fill(track,GREEN)
 		actions.append([rect,select_tech.bind(key),""])
 	var entry = game.tech[selected]
-	var y = h-156
-	var allowed = entry.need<=d.bugs and game.level(selected)<entry.max and (selected!="新世界" or game.level("感知+"))
-	label(selected,16,y,19,GREEN)
-	label("Lv. "+str(game.level(selected)),126,y+3,15,TEXT)
-	button(Rect2(w-124,y,108,32),"已满级" if game.level(selected)>=entry.max else "免费升级",upgrade.bind(selected,1),false,allowed)
-	info(entry.detail,16,y+41,w-32,4)
-	label(entry.quote,16,h-36,13,AQUA,w-32)
+	var x = w-side
+	var full = game.level(selected)>=entry.max
+	var allowed = entry.need<=d.bugs and not full and (selected!="新世界" or game.level("感知+"))
+	fill(Rect2(x-6,47,side-8,h-61),Color("0c201a"),EDGE)
+	x+=9
+	side-=22
+	label(selected,x,67,21,GREEN)
+	label("Lv. %d / %d" % [game.level(selected),entry.max],x,108,16,TEXT)
+	var upgrade_rect = Rect2(x,148,side-16,34)
+	button(upgrade_rect,"已满级" if full else "免费升级",begin_upgrade.bind(selected,1,upgrade_rect),full,allowed)
+	info(entry.detail,x,208,side-18,10)
+	draw_multiline_string(face,Vector2(x,h-65),entry.quote,0,side-20,13,3,AQUA)
 
 func choose_item(key):
 	item_key = key
@@ -254,7 +349,8 @@ func debug_view(w,h):
 	button(Rect2(18,162,204,34),"忽略 Bug 损失",func():game.skip_loss=not game.skip_loss,game.skip_loss)
 	button(Rect2(233,162,221,34),"强制已解锁的思考",func():game.force_thought=not game.force_thought,game.force_thought)
 	label("科技    "+selected+"   Lv. "+str(game.level(selected)),18,218,15,TEXT)
-	button(Rect2(338,212,116,32),"降一级",upgrade.bind(selected,-1),false,game.level(selected)>0)
+	var down = Rect2(338,212,116,32)
+	button(down,"降一级",begin_upgrade.bind(selected,-1,down),false,game.level(selected)>0)
 	label("知识与插件",18,265,15,DIM)
 	var i=0
 	for key in game.cfg.items:
@@ -273,19 +369,24 @@ func debug_view(w,h):
 
 func settings(w,h):
 	var y=18
-	for key in ["吸附","飘字","自动粒子","音效","扫描线"]:
+	for key in ["吸附","飘字","飞行动画","自动粒子","音效","扫描线"]:
 		label(key,18,y+4,16)
-		button(Rect2(w-108,y,88,30),"开启" if prefs[key] else "关闭",func():prefs[key]=not prefs[key],prefs[key])
-		y+=42
+		button(Rect2(w-108,y,88,30),"开启" if prefs[key] else "关闭",Callable(self,"toggle_preference").bind(key),prefs[key],key!="自动粒子" or prefs["飞行动画"])
+		y+=36
 	label("桌面底色",18,y+6,15)
 	for i in background_colors.size():
 		var r = Rect2(w-185+i*43,y,36,32)
 		fill(r,background_colors[i],GREEN if i==prefs["背景"] else EDGE)
 		actions.append([r,func():prefs["背景"]=i,""])
-	y+=64
+	y+=46
+	label("界面缩放",18,y+4,15)
+	for i in SIZES.size():
+		var width = (w-116)/6
+		button(Rect2(100+i*width,y,width-3,32),str(SIZES[i])+"%",Callable(self,"set_ui_scale").bind(SIZES[i]),prefs["缩放"]==SIZES[i])
+	y+=46
 	label("自动存档",18,y,16,AQUA)
 	for i in range(1,4):
 		var r=Rect2(18+(i-1)*(w-30)/3,y+37,(w-30)/3-7,38)
 		button(r,"存档 "+str(i),Callable(self,"switch_slot").bind(i),slot==i)
 	button(Rect2(18,h-60,134,38),"立即保存",Callable(self,"save_slot"))
-	button(Rect2(w-164,h-60,145,38),"恢复初始布局",Callable(self,"reset_layout"))
+	label(ProjectSettings.get_setting("application/config/version"),w-181,h-52,14,DIM,161,2,mono)

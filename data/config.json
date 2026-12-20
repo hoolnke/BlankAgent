@@ -5,6 +5,12 @@
   "loop_interval": 0.5,
   "point_radius": 8,
   "hit_scale": 8,
+  "board": {"max_gap": 420, "hold": 0.3, "lift": 0.3},
+  "particles": {
+    "max_count": 95, "auto_limit": 420,
+    "point": {"mass": 1.0, "speed": 1080, "inertia": 0.105},
+    "line": {"mass": 1.15, "speed": 1150, "inertia": 0.13}
+  },
   "code_click_factor": 0.04,
   "recursive_chance": 0.1,
   "reflect_bug_chance": 0.0005,

@@ -1,52 +1,84 @@
-extends "res://apps.gd"
+extends "res://effects.gd"
 
-const TITLES = ["资源","科技树","知识库","调试","系统","点阵 01","点阵 02"]
-const HEADER = 40
-const MIN_SIZE = [Vector2(340,150),Vector2(470,440),Vector2(572,542),Vector2(493,593),Vector2(393,501),Vector2(397,394),Vector2(397,394)]
-var windows = {}
-var icons = {}
-var order = []
-var effects = []
+const MIN_SIZE = [Vector2(192,180),Vector2(680,528),Vector2(572,542),
+	Vector2(493,593),Vector2(516,538),Vector2(286,250),Vector2(286,250),Vector2(730,605)]
+const ICON_SIZE = Vector2(86,84)
+const GRID = Vector2(96,96)
+const ORIGIN = Vector2(12,46)
 var menu = Vector2(-1,-1)
 var timer = 0.0
-var sample_time = 0.0
-var sample_count = 0
 var last_time = 0
 var waiting = 0.0
 var test_mode = false
+var selected_icons = []
+var icon_stack = []
+var preview = Rect2()
+var corner = Vector2.ZERO
+var pointer = Vector2.ZERO
+var demo_version = ProjectSettings.get_setting("application/config/version")
 
 func _ready():
 	add_child(sound)
 	test_mode = "--test-demo" in OS.get_cmdline_user_args()
 	Engine.max_fps = 60
 	get_window().min_size = Vector2i(860,550)
-	resized.connect(fit_windows)
-	if not test_mode:
-		var cfg = ConfigFile.new()
-		if cfg.load("user://active.cfg")==OK:
-			slot = clampi(cfg.get_value("save","slot",1),1,3)
+	get_window().title = "空白智能体  ·  "+demo_version
+	set_anchors_preset(Control.PRESET_TOP_LEFT)
+	get_window().size_changed.connect(adapt_screen)
+	var cfg = ConfigFile.new()
+	if cfg.load(user_file("active.cfg"))==OK:
+		slot = clampi(cfg.get_value("save","slot",1),1,3)
+		display_options.merge(cfg.get_value("analysis","display",{}),true)
+	adapt_screen()
 	load_slot()
 
+func user_file(name):
+	return "user://"+("test_010_" if test_mode else "")+name
+
+func set_ui_scale(value):
+	prefs["缩放"]=value
+	adapt_screen()
+
+func adapt_screen():
+	var screen = Vector2(get_window().size)
+	if screen.x<=0 or screen.y<=0:
+		return
+	var base = clampf(minf(screen.x/2000.0,screen.y/1100.0),0.78,1.0)
+	var factor = minf(base*prefs["缩放"]/100.0,minf(screen.x/760.0,screen.y/620.0))
+	scale = Vector2.ONE*factor
+	size = screen/factor
+	fit_windows()
+
+func toggle_preference(key):
+	prefs[key] = not prefs[key]
+	if key in ["飞行动画","自动粒子"] and not prefs[key]:
+		finish_flights()
+
 func reset_layout():
+	var w = minf(640,size.x*0.345)
+	var x = minf(w+152,maxf(120,size.x-710))
 	var rects = [
-		Rect2(120,52,480,206), Rect2(627,52,672,693), Rect2(474,100,690,563),
-		Rect2(140,90,514,615),Rect2(802,120,435,532),Rect2(120,280,480,465),Rect2(650,215,485,483)]
+		Rect2(128,64,minf(w,480),240), Rect2(x,64,minf(1200,size.x-x-30),minf(800,size.y-86)),
+		Rect2(320,124,900,650),Rect2(190,82,640,720),Rect2(340,128,720,540),
+		Rect2(128,324,w,480),Rect2(410,240,640,480),Rect2(240,90,1200,800)]
 	order = ["资源","科技树","点阵 01"]
-	if game.board_count()==2:
-		order.append("点阵 02")
-	for i in TITLES.size():
+	icon_stack = TITLES.duplicate()
+	var rows = maxi(1,floori((size.y-ORIGIN.y)/GRID.y))
+	var index = 0
+	for i in [0,1,2,3,4,7,5,6]:
 		var id = TITLES[i]
-		icons[id] = Vector2(16,42+i*88)
+		icons[id] = ORIGIN+Vector2(floori(float(index)/rows),index%rows)*GRID
 		windows[id] = {"r":rects[i],"mini":false,"max":false}
+		index+=1
 	fit_windows()
 
 func fit_windows():
-	for key in windows:
-		var r = windows[key].r
-		r.size = r.size.max(MIN_SIZE[TITLES.find(key)]).min(size)
-		r.position = r.position.clamp(Vector2(78-r.size.x,0), Vector2(size.x-78,size.y-HEADER))
-		windows[key].r = r
-		icons[key] = icons[key].clamp(Vector2.ZERO,size-Vector2(83,80))
+	for id in windows:
+		var r = windows[id].r
+		r.size = r.size.max(MIN_SIZE[TITLES.find(id)]).min(size)
+		r.position = r.position.clamp(Vector2(80-r.size.x,0), Vector2(size.x-80,size.y-HEADER))
+		windows[id].r = r
+		icons[id] = icons[id].clamp(Vector2.ZERO,size-ICON_SIZE)
 
 func sync_windows():
 	if game.board_count()==2 and not order.has("点阵 02"):
@@ -56,28 +88,33 @@ func sync_windows():
 	if not game.level("微观世界"):
 		for win in windows.values():
 			win.mini = false
+	reveal_tabs()
+
+func restack():
+	if display_options.pinned and order.has(ANALYZER):
+		order.erase(ANALYZER)
+		order.append(ANALYZER)
 
 func open_window(id):
 	windows[id].mini = false
 	order.erase(id)
 	order.append(id)
-
-func frame(id):
-	return Rect2(Vector2.ZERO,size) if windows[id].max else windows[id].r
-
-func show_app(id):
-	dragging = "icon"
-	drag_id = id
-	drag_data = icons[id]
+	restack()
 
 func minimize(id):
 	windows[id].mini = true
+	icon_stack.erase(id)
+	icon_stack.append(id)
 
 func maximize(id):
 	windows[id].max = not windows[id].max
 
 func close_app(id):
 	order.erase(id)
+
+func pin():
+	display_options.pinned = not display_options.pinned
+	restack()
 
 func draw_window(id):
 	var win = windows[id]
@@ -87,18 +124,28 @@ func draw_window(id):
 	var w = r.size.x
 	var h = r.size.y
 	var active = order.back()==id
-	fill(Rect2(r.position+Vector2(6,7),r.size),Color(0,0,0,0.4))
+	fill(Rect2(r.position+Vector2(5,7),r.size),Color(0,0,0,0.42))
 	fill(r,PANEL,GREEN if active else EDGE)
-	fill(Rect2(x+1,y+1,w-2,HEADER-2),Color("163428") if active else Color("10261e"))
-	glyph(id,Vector2(x+25,y+20),GREEN)
-	label(id,x+50,y+9,16,TEXT)
-	var right=x+w-38
+	fill(Rect2(x+1,y+1,w-2,HEADER-2),Color("173d2e") if active else Color("10261e"))
+	glyph(id,Vector2(x+22,y+18),GREEN)
+	var title = "点阵" if id.begins_with("点阵") and (w<450 or h<366) else id
+	label(title,x+44,y+6,16,TEXT)
+	var right=x+w-35
 	if not id.begins_with("点阵"):
-		button(Rect2(right,y+6,29,27),"×",close_app.bind(id),false,true,"关闭")
-		right-=36
-	button(Rect2(right,y+6,29,27),"□",maximize.bind(id),false,true,"还原" if win.max else "最大化")
+		button(Rect2(right,y+2,32,32),"×",close_app.bind(id),false,true,"关闭")
+		right-=34
+	button(Rect2(right,y+2,32,32),"□",maximize.bind(id),false,true,"还原" if win.max else "最大化")
 	if game.level("微观世界"):
-		button(Rect2(right-36,y+6,29,27),"−",minimize.bind(id),false,true,"最小化")
+		right-=34
+		button(Rect2(right,y+2,32,32),"−",minimize.bind(id),false,true,"最小化")
+	if id==ANALYZER:
+		right-=34
+		button(Rect2(right,y+2,32,32),"",pin,display_options.pinned,true,"取消置顶" if display_options.pinned else "置顶")
+		var c = INK if display_options.pinned else GREEN
+		var p = Vector2(right+16,y+16)
+		draw_line(p-Vector2(5,7),p+Vector2(5,-7),c,2)
+		draw_line(p-Vector2(7,0),p+Vector2(7,0),c,2)
+		draw_line(p-Vector2(0,7),p+Vector2(0,8),c,2)
 	var offset = r.position+Vector2(0,HEADER)
 	var start=actions.size()
 	draw_set_transform(offset)
@@ -109,52 +156,76 @@ func draw_window(id):
 		"知识库": library(w,h-HEADER)
 		"调试": debug_view(w,h-HEADER)
 		"系统": settings(w,h-HEADER)
+		ANALYZER:
+			analyzer_origin = offset
+			analyzer_view(w,h-HEADER)
 		_: board_view(w,h-HEADER,TITLES.find(id)-5)
 	hover+=offset
 	draw_set_transform(Vector2.ZERO)
 	for i in range(start,actions.size()):
 		actions[i][0].position+=offset
 	if not win.max:
-		for s in [6,10,14]:
-			draw_line(r.end-Vector2(s,3),r.end-Vector2(3,s),DIM)
+		for length in [6,10,14]:
+			draw_line(r.end-Vector2(length,3),r.end-Vector2(3,length),DIM)
+
+func icon_visible(id):
+	return not id.begins_with("点阵") or (order.has(id) and windows[id].mini)
+
+func draw_icon(id):
+	var pos = icons[id]
+	var r = Rect2(pos,ICON_SIZE)
+	var selected_icon = selected_icons.has(id)
+	var over = r.has_point(hover) and top_at(hover)==""
+	if over or selected_icon:
+		fill(r,Color("153329"),GREEN if selected_icon else EDGE)
+	var center = pos+ICON_CENTER
+	draw_set_transform(center,0,Vector2.ONE*1.5)
+	glyph(id,Vector2.ZERO,GREEN if order.has(id) else Color("87c5a0"))
+	draw_set_transform(Vector2.ZERO)
+	if over or selected_icon:
+		label(id,pos.x,pos.y+54,16,TEXT,86,1)
+	actions.append([r,select_icon.bind(id),""])
 
 func _draw():
 	actions.clear()
 	hover=get_local_mouse_position()
 	if not game.data.started:
 		fill(Rect2(Vector2.ZERO,size),Color.BLACK)
-		glow(size/2,game.cfg.point_radius*(1.0+0.04*sin(Time.get_ticks_msec()/350.0)),GREEN)
+		draw_circle(size/2,game.cfg.point_radius,GREEN,true,-1,true)
 		return
 	fill(Rect2(Vector2.ZERO,size),background_colors[prefs["背景"]])
-	label("空白智能体",24,12,15,GREEN)
+	label("空白智能体",22,12,16,GREEN)
+	label(demo_version,126,14,14,DIM,-1,0,mono)
 	label("SLOT 0"+str(slot)+"   /   "+str(game.speed)+"×",size.x-318,12,15,DIM,291,2,mono)
-	for id in TITLES:
-		if id.begins_with("点阵") and not (order.has(id) and windows[id].mini):
-			continue
-		var pos=icons[id]
-		var r = Rect2(pos,Vector2(82,78))
-		if r.has_point(hover) or windows[id].mini:
-			fill(r,Color("12291f"),EDGE)
-		glyph(id,pos+Vector2(41,28),GREEN if order.has(id) else DIM)
-		label(id,pos.x,pos.y+49,14,TEXT,82,1)
-		actions.append([r,show_app.bind(id),""])
+	for id in icon_stack:
+		if icon_visible(id):
+			draw_icon(id)
+	for id in ["点阵 01","点阵 02","资源"]:
+		if windows[id].mini or not order.has(id):
+			draw_effects(id)
 	for id in order:
 		if windows[id].mini:
 			continue
 		actions.append([frame(id),Callable(),""])
 		draw_window(id)
-	draw_effects()
+		if id.begins_with("点阵") or id=="资源":
+			draw_effects(id)
 	if prefs["扫描线"]:
 		for y in range(0,int(size.y),4):
 			draw_line(Vector2(0,y),Vector2(size.x,y),Color(0,0,0,0.056))
+	if dragging=="resize":
+		draw_rect(preview,GREEN,false,1.5)
+	if dragging=="box":
+		fill(preview,Color(GREEN,0.08),GREEN)
 	if menu.x>=0:
 		fill(Rect2(menu,Vector2(152,49)),PANEL,EDGE)
 		label("暂无可用操作",menu.x+19,menu.y+13,14,DIM)
 	var act=action_at(hover)
-	if act and act[2]:
-		var p=hover.clamp(Vector2.ZERO,size-Vector2(110,65))+Vector2(8,22)
-		fill(Rect2(p,Vector2(92,31)),INK,EDGE)
-		label(act[2],p.x+10,p.y+5,14,TEXT)
+	if act and act[2] and not dragging:
+		var width = minf(size.x-8,face.get_string_size(act[2],0,-1,14).x+24)
+		var pos=(hover+Vector2(10,22)).min(size-Vector2(width+2,34))
+		fill(Rect2(pos,Vector2(width,31)),INK,EDGE)
+		label(act[2],pos.x+10,pos.y+5,14,TEXT,width-16)
 	if note_time>0:
 		fill(Rect2(size.x/2-200,size.y-49,400,38),INK,EDGE)
 		label(note,size.x/2-200,size.y-41,15,GREEN,400,1)
@@ -170,21 +241,17 @@ func start_drawing(index):
 
 func touch_point(pos,index):
 	var id = TITLES[index+5]
-	var local=pos-frame(id).position-Vector2(0,HEADER)
-	var area=board_areas[index]
-	if not area.has_point(local):
+	if top_at(pos)!=id:
 		return
-	var nearest=-1
-	var distance=game.cfg.hit_scale*game.cfg.point_radius
-	for i in game.grid()*game.grid():
-		var d=point_pos(area,i).distance_to(local)
-		if d < distance:
-			nearest=i
-			distance=d
+	var local=pos-frame(id).position-Vector2(0,HEADER)
+	var nearest=nearest_point(board_areas[index],local)
 	if nearest>=0:
-		var previous = game.data.boards[index].count
+		var board = game.data.boards[index]
+		var previous = board.count
+		if not board.selection.has(nearest) and game.speed>0:
+			release_shape(index)
 		game.select(index,nearest)
-		if game.data.boards[index].count>previous:
+		if board.count>previous:
 			dragging=""
 
 func top_at(pos):
@@ -194,22 +261,45 @@ func top_at(pos):
 			return id
 	return ""
 
+func select_icon(id):
+	dragging="icon"
+	drag_id=id
+	if not selected_icons.has(id):
+		selected_icons=[id]
+	drag_data={}
+	for item in selected_icons:
+		drag_data[item]=icons[item]
+	icon_stack.erase(id)
+	icon_stack.append(id)
+
+func release(pos):
+	if dragging=="icon" and drag_origin.distance_to(pos)>4:
+		for id in selected_icons:
+			icons[id]=(icons[id]-ORIGIN).snapped(GRID)+ORIGIN
+		fit_windows()
+	elif dragging=="resize":
+		windows[drag_id].r=preview
+		fit_windows()
+	elif dragging=="move" and pos.y<=1 and drag_origin.distance_to(pos)>5:
+		windows[drag_id].max=true
+	if moving_resource>=0:
+		move_resource(pos-frame(ANALYZER).position-Vector2(0,HEADER))
+	dragging=""
+	held.clear()
+
 func _input(event):
 	if event is InputEventKey and event.pressed and event.keycode==KEY_ESCAPE:
 		menu=Vector2(-1,-1)
 	if event is InputEventMouseMotion:
-		drag(event.position)
+		pointer = event.position/scale
+		drag(pointer,event.alt_pressed)
+		check_hold(pointer)
 	if not event is InputEventMouseButton:
 		return
-	var pos=event.position
+	var pos=event.position/scale
+	pointer = pos
 	if event.button_index==MOUSE_BUTTON_LEFT and not event.pressed:
-		if dragging=="icon":
-			if drag_origin.distance_to(pos)<5:
-				open_window(drag_id)
-			else:
-				icons[drag_id]=(icons[drag_id]-Vector2(16,42)).snapped(Vector2(88,88))+Vector2(16,42)
-				fit_windows()
-		dragging=""
+		release(pos)
 		return
 	if not event.pressed:
 		return
@@ -225,163 +315,198 @@ func _input(event):
 		return
 	var id=top_at(pos)
 	if event.button_index in [4,5]:
-		if id=="科技树" and tree_area.has_point(pos-frame(id).position-Vector2(0,HEADER)):
-			zoom=clampf(zoom+(0.1 if event.button_index==4 else -0.1),0.9,1.6)
+		var local = pos-frame(id).position-Vector2(0,HEADER) if id else pos
+		var step = 1 if event.button_index==4 else -1
+		if id=="科技树" and tree_area.has_point(local):
+			zoom=clampf(zoom+0.1*step,0.9,1.6)
+		if id==ANALYZER:
+			if plot_rect.has_point(local):
+				option("span",clampf(display_options.span*pow(0.8,step),1,86400))
+			elif source_area.has_point(local):
+				source_scroll = clampi(source_scroll-step,0,source_limit)
 		return
 	if event.button_index!=1:
 		return
 	drag_origin=pos
 	drag_id=id
 	if id:
+		selected_icons.clear()
 		open_window(id)
 		var r=frame(id)
-		if not windows[id].max and (r.end-pos).length()<23:
+		var near_x = minf(r.end.x-pos.x,pos.x-r.position.x)
+		var near_y = minf(r.end.y-pos.y,pos.y-r.position.y)
+		if not windows[id].max and near_x<10 and near_y<10:
 			dragging="resize"
 			drag_data=r
+			preview=r
+			corner=(pos-r.get_center()).sign()
 			return
+	hover=pos
 	var act=action_at(pos)
 	if act and act[1].is_valid():
 		act[1].call()
+		if dragging=="icon" and event.double_click:
+			open_window(drag_id)
+			dragging=""
+			selected_icons.clear()
 	elif id and pos.y<frame(id).position.y+HEADER:
 		if event.double_click:
 			maximize(id)
-		elif not windows[id].max:
+		else:
 			dragging="move"
 			drag_data=frame(id)
+	elif not id:
+		selected_icons.clear()
+		dragging="box"
+		preview=Rect2(pos,Vector2.ZERO)
 
-func drag(pos):
+func drag(pos,alt):
 	var delta=pos-drag_origin
 	match dragging:
 		"draw":
 			if game.level("连续"):
 				touch_point(pos,drag_data)
 		"icon":
-			icons[drag_id]=drag_data+delta
+			for id in selected_icons:
+				icons[id]=(drag_data[id]+delta).clamp(Vector2.ZERO,size-ICON_SIZE)
+		"box":
+			preview=Rect2(drag_origin,delta).abs()
+			selected_icons.clear()
+			for id in TITLES:
+				if icon_visible(id) and preview.intersects(Rect2(icons[id],ICON_SIZE)):
+					selected_icons.append(id)
 		"tab":
 			var r=frame("科技树")
-			var ix=clampi(int((pos.x-r.position.x)*3/r.size.x),0,2)
+			var ix=clampi(int((pos.x-r.position.x-14)/tab_width),0,tab_order.size()-1)
 			tab_order.erase(drag_data)
 			tab_order.insert(ix,drag_data)
 		"pan":
 			pan=drag_data+delta
 		"resize":
-			windows[drag_id].r.size=drag_data.size+delta
-			fit_windows()
+			preview=drag_data
+			var min_size = MIN_SIZE[TITLES.find(drag_id)]
+			preview.size=(drag_data.size+delta*corner).max(min_size).min(size)
+			for axis in 2:
+				if corner[axis]<0:
+					preview.position[axis]=drag_data.end[axis]-preview.size[axis]
 		"move":
+			if windows[drag_id].max:
+				if delta.length()<5:
+					return
+				windows[drag_id].max=false
+				drag_data=windows[drag_id].r
+				drag_data.position=pos-Vector2(drag_data.size.x*drag_origin.x/size.x,drag_origin.y)
+				drag_origin=pos
+				delta=Vector2.ZERO
 			var r=drag_data
 			r.position+=delta
-			if prefs["吸附"]:
-				for id in order+[""]:
-					if id==drag_id or (id and windows[id].mini):
-						continue
-					var other=frame(id) if id else Rect2(Vector2.ZERO,size)
-					for axis in 2:
-						for edge in [other.position[axis],other.end[axis]]:
-							if abs(r.position[axis]-edge)<10:
-								r.position[axis]=edge
-							if abs(r.end[axis]-edge)<10:
-								r.position[axis]=edge-r.size[axis]
+			if prefs["吸附"] and not alt:
+				r.position+=snap_offset(r)
 			windows[drag_id].r=r
 			fit_windows()
 
-func play_effect(kind):
-	if not game.offline:
-		sound.play(kind)
+func snap_offset(rect):
+	var closest = Vector2(11,11)
+	for id in order+[""]:
+		if id==drag_id or (id and windows[id].mini):
+			continue
+		var other=frame(id) if id else Rect2(Vector2.ZERO,size)
+		for axis in 2:
+			for edge in [other.position[axis],other.end[axis]]:
+				for value in [rect.position[axis],rect.end[axis]]:
+					if absf(edge-value)<absf(closest[axis]):
+						closest[axis]=edge-value
+	for axis in 2:
+		if absf(closest[axis])>10:
+			closest[axis]=0
+	return closest
 
-func produce(index,path,gains,auto,critical):
-	sample_count+=1
-	var id=TITLES[5+index]
-	var points=[]
-	if windows[id].mini:
-		points.append(icons[id]+Vector2(41,28))
-	elif not board_areas.has(index):
-		points.append(size/2)
-	else:
-		for item in path:
-			points.append(frame(id).position+Vector2(0,HEADER)+point_pos(board_areas[index],item))
-	if not auto:
-		sound.play("连线" if path.size()==2 else "落点")
-	if auto and (not prefs["自动粒子"] or effects.size()>=12):
-		for i in 2:
-			displayed[i]+=gains[i]
+func check_hold(pos):
+	if held.is_empty():
 		return
-	effects.append({"points":points,"gains":gains,"time":0.0,"auto":auto,"crit":critical})
+	var id = held.window
+	var local = pos-frame(id).position-Vector2(0,HEADER)
+	if top_at(pos)!=id or not held.rect.has_point(local):
+		held.clear()
 
-func draw_effects():
-	for fx in effects:
-		var t = fx.time
-		var center=(fx.points[0]+fx.points.back())*0.5
-		var win=windows["资源"]
-		for i in 2:
-			if fx.gains[i]<=0:
-				continue
-			var target=frame("资源").position+Vector2(32+i*(frame("资源").size.x-32)/3.0,94)
-			if win.mini or not order.has("资源"):
-				target=icons["资源"]+Vector2(41,28)
-			var c = GREEN if i==0 else AQUA
-			if t<0.3 and not fx.auto:
-				var a=center.lerp(target,t*0.42)+Vector2(0,-24*t)
-				var v=(fx.points.back()-center).rotated(t*1.6)*(1-t*1.9)
-				draw_line(a-v,a+v,c,2,true)
-				glow(a+v,5,c)
-				glow(a-v,5,c)
-			else:
-				var progress=t if fx.auto else (t-0.3)/0.7
-				for k in (4 if fx.auto else 13):
-					var vec=Vector2.from_angle(k*2.4)*sin(progress*PI)*(17+k*3)
-					draw_circle(center.lerp(target,progress)+vec,2.2,c)
-			if not fx.auto and prefs["飘字"]:
-				label("+"+number(fx.gains[i])+[" 点"," 线"][i],center.x+20,center.y-55*t-30+i*32,22 if fx.crit else 15,AMBER if fx.crit else c)
+func repeat_upgrade(dt):
+	check_hold(pointer)
+	if held.is_empty():
+		return
+	held.age+=dt
+	while held.age>=held.next:
+		var key = held.key
+		var old = game.level(key)
+		game.change_level(key,held.delta)
+		if old==game.level(key) or game.level(key)==0 or game.level(key)==game.tech[key].max:
+			held.clear()
+			return
+		var speed = 3.0
+		if held.next>=1:
+			speed = minf(15,held.next*5)
+		else:
+			speed = 3+(held.next-0.4)*2.0/0.6
+		held.next+=1/speed
 
 func _process(delta):
 	var now=Time.get_ticks_msec()
 	var elapsed=(now-last_time)*0.001 if last_time else delta
 	last_time=now
+	frame_step=lerpf(frame_step,delta,0.12)
 	timer+=elapsed
 	note_time-=elapsed
+	tab_flash=maxf(0,tab_flash-delta)
+	stage_flash=maxf(0,stage_flash-delta)
 	sound.enabled=prefs["音效"]
+	repeat_upgrade(delta)
 	if waiting>0:
 		game.offline=true
 		var chunk=minf(300*game.interval(),waiting)
 		game.advance(chunk)
 		waiting-=chunk
 		game.offline=false
-		displayed=game.data.stock.duplicate()
-	game.advance(elapsed*game.speed)
-	for fx in effects.duplicate():
-		fx.time+=delta/(0.33 if fx.auto else 0.58)
-		if fx.time>=1.0:
-			for i in 2:
-				displayed[i]+=fx.gains[i]
-			effects.erase(fx)
-	sample_time+=elapsed
-	if sample_time>=0.5:
-		history.append(minf(1,sample_count/6.0))
-		if history.size()>60:
-			history.pop_front()
-		sample_time=0
-		sample_count=0
+		for r in 2:
+			displayed[r]=game.data.stock[r]-pending[r]
+	if game.data.started:
+		game.stats.advance(elapsed*game.speed,elapsed)
+		game.advance(elapsed*game.speed)
+		game.stats.snapshot(game.data)
+		reveal_tabs()
+		if game.level("内存记忆") and game.stage()>stage_seen:
+			stage_flash=0.6
+		stage_seen=game.stage()
+		update_effects(delta)
 	if timer>=20 and game.data.started:
 		save_slot(false)
 	queue_redraw()
 
 func slot_path():
-	return "user://"+("test_" if test_mode else "")+"slot_"+str(slot)+".bin"
+	return user_file("slot_"+str(slot)+".bin")
 
 func save_slot(show_message=true):
+	remember_tree()
+	game.stats.snapshot(game.data,true)
 	var path=slot_path()
 	var file=FileAccess.open(path+".tmp",FileAccess.WRITE)
 	if not file:
 		notify_user("存档写入失败")
 		return false
-	file.store_var({"version":1,"data":game.data,"windows":windows,"icons":icons,
-		"order":order,"tabs":tab_order,"prefs":prefs,"at":Time.get_unix_time_from_system(),"waiting":waiting})
+	var state = {"version":2,"data":game.data,"windows":windows,"icons":icons,
+		"order":order,"tabs":tab_order,"prefs":prefs,"at":Time.get_unix_time_from_system(),
+		"waiting":waiting,"stats":game.stats.save(),"analysis":analysis,"trees":tab_states,
+		"tab":tab,"unread":unread,"item":item_key,"stack":icon_stack}
+	file.store_var(state)
 	file.flush()
 	var ok=file.get_error()==OK
 	file.close()
 	if not ok or DirAccess.rename_absolute(ProjectSettings.globalize_path(path+".tmp"),ProjectSettings.globalize_path(path))!=OK:
 		notify_user("保存失败")
 		return false
+	var cfg = ConfigFile.new()
+	cfg.set_value("save","slot",slot)
+	cfg.set_value("analysis","display",display_options)
+	cfg.set_value("analysis","rect",windows[ANALYZER].r)
+	cfg.save(user_file("active.cfg"))
 	timer=0.0
 	if show_message:
 		notify_user("已保存至存档 "+str(slot))
@@ -392,46 +517,91 @@ func load_slot():
 	game.produced.connect(produce)
 	game.changed.connect(sync_windows)
 	game.effect.connect(play_effect)
-	reset_layout()
+	game.bug_acquired.connect(on_bug)
+	reset_analysis()
 	waiting=0.0
-	tab=0
-	tab_order=[0,1,2]
-	selected="感知+"
-	pan=Vector2.ZERO
-	zoom=1
-	history.clear()
-	sample_count=0
-	effects.clear()
+	last_time=0
+	timer=0
+	tab_order=[0]
+	tab_states.clear()
+	unread=[]
+	item_key="代码优化"
+	dragging=""
+	held.clear()
+	selected_icons.clear()
+	menu=Vector2(-1,-1)
 	board_areas.clear()
+	auto_paths.clear()
+	stage_flash=0
+	fault_timer=0
+	fault_burst=0
+	bug_flash=0
+	switch_flash=[0.0,0.0]
+	icon_flash=[0.0,0.0,0.0]
 	var path=slot_path()
+	var saved={}
 	if FileAccess.file_exists(path):
 		var f=FileAccess.open(path,FileAccess.READ)
-		var saved=f.get_var() if f else null
-		if saved is Dictionary and saved.get("version")==1:
+		var value=f.get_var() if f else null
+		if value is Dictionary and value.get("version") in [1,2]:
+			saved=value
 			game.data.merge(saved.data,true)
-			windows.merge(saved.windows,true)
-			icons.merge(saved.icons,true)
-			order=saved.order
-			tab_order=saved.tabs
 			prefs.merge(saved.prefs,true)
-			if game.item("做梦") and game.data.running>=0:
-				waiting=saved.get("waiting",0.0)+maxf(0,Time.get_unix_time_from_system()-saved.at)
-			fit_windows()
-			sync_windows()
 		else:
 			notify_user("存档读取失败")
-	displayed=game.data.stock.duplicate()
+	adapt_screen()
+	reset_layout()
+	if saved:
+		windows.merge(saved.windows,true)
+		icons.merge(saved.icons,true)
+		order=saved.order
+		tab_order=saved.tabs
+		icon_stack=saved.get("stack",icon_stack)
+		tab_states=saved.get("trees",{})
+		unread=saved.get("unread",[])
+		item_key=saved.get("item",item_key)
+		analysis.merge(saved.get("analysis",{}),true)
+		if saved.version==1:
+			icons[ANALYZER]=Vector2(12,10)
+			for j in 9:
+				var candidate = ORIGIN+Vector2(0,96*j)
+				var free = true
+				for other in TITLES:
+					if other!=ANALYZER and icons[other].distance_to(candidate)<75:
+						free=false
+				if free:
+					icons[ANALYZER]=candidate
+					break
+		if game.item("做梦") and game.data.running>=0:
+			waiting=saved.get("waiting",0.0)+maxf(0,Time.get_unix_time_from_system()-saved.at)
+	var cfg=ConfigFile.new()
+	if cfg.load(user_file("active.cfg"))==OK:
+		windows[ANALYZER].r=cfg.get_value("analysis","rect",windows[ANALYZER].r)
+	restore_tree(saved.get("tab",0))
+	game.stats.clock=display_options.clock
+	game.stats.period=display_options.interval
+	game.stats.restore(saved.get("stats",{}),game.data)
+	finish_flights()
+	fit_windows()
+	sync_windows()
+	restack()
+	stage_seen=game.stage()
+	update_targets()
 
 func switch_slot(id):
 	if slot==id or not save_slot(false):
 		return
 	slot=id
 	load_slot()
-	if not test_mode:
-		var cfg=ConfigFile.new()
-		cfg.set_value("save","slot",slot)
-		cfg.save("user://active.cfg")
+	var cfg=ConfigFile.new()
+	cfg.load(user_file("active.cfg"))
+	cfg.set_value("save","slot",slot)
+	cfg.save(user_file("active.cfg"))
 
 func _notification(what):
+	if what==NOTIFICATION_APPLICATION_FOCUS_OUT:
+		held.clear()
+		dragging=""
+		moving_resource=-1
 	if what==NOTIFICATION_WM_CLOSE_REQUEST and not test_mode:
 		save_slot(false)

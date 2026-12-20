@@ -11,7 +11,7 @@ config_version=5
 [application]
 
 config/name="空白智能体 · 玩法验证"
-config/version="alpha v0.0.1"
+config/version="alpha v0.1.0"
 run/main_scene="res://desktop.tscn"
 config/use_custom_user_dir=true
 config/custom_user_dir_name="BlankAgentDemo"
@@ -22,7 +22,6 @@ config/features=PackedStringArray("4.7")
 window/size/viewport_width=1360
 window/size/viewport_height=800
 window/energy_saving/keep_screen_on=false
-window/stretch/mode="canvas_items"
 window/stretch/aspect="expand"
 
 [rendering]

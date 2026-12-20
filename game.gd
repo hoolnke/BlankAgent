@@ -1,6 +1,8 @@
 extends RefCounted
 
-signal produced(index, path, gains, automatic, critical)
+signal produced(index, path, gains, automatic, critical, losses)
+signal bug_acquired(count)
+var stats = preload("res://statistics.gd").new()
 signal effect(kind)
 signal changed
 
@@ -119,11 +121,16 @@ func place(key, origin, focus):
 	changed.emit()
 	return ""
 
-func add_bug(source, count = 1):
+func add_bug(source, count = 1, index = -1):
 	data.bugs += count
 	data.sources[source] = data.sources.get(source, 0) + count
 
-func yield_before_loss(kind, points):
+	if source != "调试" and not offline:
+		stats.credit(2, count, source, index)
+		stats.totals[2].count += 1
+		bug_acquired.emit(count)
+
+func attributes(kind, points):
 	var exponent = 1.0 - 0.25 / (1.0 + log(maxf(2.0, data.hz) / 2.0) / log(10.0))
 	var mastery = 1.0 + data.learning + data.deduced[kind]
 	var extra = data.recycled[kind]
@@ -135,7 +142,7 @@ func yield_before_loss(kind, points):
 		for key in ["感知","基本功"]:
 			mastery += cfg.mastery[key] * level(key)
 		extra += level("重影") + 5 * level("聚集")
-		extra *= 1 + level("输出")
+		extra += level("输出")
 		amp *= 1 + level("繁衍")
 		scale_value = points + pow(extra, exponent)
 	else:
@@ -145,9 +152,17 @@ func yield_before_loss(kind, points):
 	if item("过拟合"):
 		mastery *= maxf(0.0, 1.0 + item("过拟合") * (1.0 if data.focus == kind else -0.5))
 	var iterations = cfg.iterations[kind]
-	return sqrt(mastery) * scale_value * amp * iterations * iterations
+	return {"mastery":mastery, "extra":extra + (level("平行线") if kind else 0),
+		"amp":amp, "iterations":iterations, "exponent":exponent,
+		"gross":sqrt(mastery) * scale_value * amp * iterations * iterations}
 
-func settle(index, path, automatic):
+func yield_before_loss(kind, points):
+	return attributes(kind, points).gross
+
+func settle(index, path, automatic, source = "手动"):
+	var losses = [0.0, 0.0]
+	var bonus = [0.0, 0.0]
+	var rounding = [0.0, 0.0]
 	var kind = int(path.size() == 2)
 	var gains = [0.0, 0.0]
 	var highest = kind
@@ -157,6 +172,7 @@ func settle(index, path, automatic):
 	for r in highest + 1:
 		var gross = yield_before_loss(r, path.size())
 		var loss = 0.0 if skip_loss else minf(data.bugs, gross)
+		losses[r] = loss
 		gains[r] = gross - loss
 		if level("废物利用"):
 			data.recycled[r] += (floor((data.lost[r]+loss)/10000.0) - floor(data.lost[r]/10000.0)) * 0.01
@@ -164,18 +180,20 @@ func settle(index, path, automatic):
 	var thought = level("思考") > 0 and (force_thought or randf() < 0.05 * (level("思考") + level("反思")))
 	if thought:
 		var times = 1 + (floori(data.bugs / 100.0) if item("缺陷美") else 0)
-		gains[kind] += times * maxi(1, level("总结") * 2)
+		bonus[kind] = times * maxi(1, level("总结") * 2)
+		gains[kind] += bonus[kind]
 		for i in times:
 			effect.emit("思考")
 			data.thoughts += 1
 			if level("反向推导") and data.thoughts % 50 == 0:
 				data.deduced[kind] += 10
 			if level("反思") and randf() < cfg.reflect_bug_chance:
-				add_bug("反思")
+				add_bug("反思", 1, index)
 	for r in 2:
 		if item("近似值") and gains[r] > 0:
 			var unit = pow(10, item("近似值") - 1)
-			gains[r] = ceil(gains[r] / unit) * unit
+			rounding[r] = ceil(gains[r] / unit) * unit - gains[r]
+			gains[r] += rounding[r]
 		if offline:
 			gains[r] *= 0.5
 		data.stock[r] += gains[r]
@@ -185,11 +203,12 @@ func settle(index, path, automatic):
 		var old = floori(data.learning + 1e-9)
 		data.learning += learned
 		if floori(data.learning + 1e-9) > old:
-			add_bug("自迭代")
+			add_bug("自迭代", 1, index)
 	data.boards[index].last = gains
 	data.boards[index].count += 1
 	if not offline:
-		produced.emit(index, path.duplicate(), gains, automatic, thought)
+		stats.record(index, gains, losses, bonus, rounding, source, highest)
+		produced.emit(index, path.duplicate(), gains, automatic, thought, losses)
 
 func select(index, point):
 	if speed == 0 or index == data.running or index >= board_count() or point < 0 or point >= grid()*grid():
@@ -214,11 +233,12 @@ func stop():
 	data.lock = 0.0
 
 func toggle(index):
-	if data.lock > 0 or not level("循环") or data.boards[index].target.is_empty():
+	if index < 0 or index >= board_count() or data.lock > 0 or not level("循环") or data.boards[index].target.size() != required():
 		return
-	if data.running == index:
-		stop()
-	elif data.running == -1:
+	var start = data.running != index
+	stop()
+	stats.reset_clicks()
+	if start:
 		data.running = index
 		data.boards[index].selection.clear()
 	changed.emit()
@@ -251,19 +271,28 @@ func tick():
 	var available = board.target.size() - board.progress.size() - 1
 	if code < 5:
 		extra = mini(extra, available)
+	var recursive = 0
 	if extra:
 		effect.emit("代码优化")
 		if level("无限递归"):
 			while randf() < clampf(cfg.recursive_chance,0,0.9999):
 				extra += 1
+				recursive += 1
 				effect.emit("无限递归")
 				data.recursions += 1
 				if data.recursions % 100 == 0:
-					add_bug("无限递归")
+					add_bug("无限递归", 1, index)
 	for i in 1 + extra:
+		if not offline:
+			stats.clicks[int(i>0)] += 1
 		board.progress.append(board.target[board.progress.size()])
 		if board.progress.size() == board.target.size():
-			settle(index, board.progress, true)
+			var source = "自动循环"
+			if i > 0:
+				source += "/代码优化"
+			if i > 1 and i <= recursive + 1:
+				source += "/无限递归"
+			settle(index, board.progress, true, source)
 			board.progress.clear()
 			if code < 5:
 				break
@@ -275,7 +304,9 @@ func advance(seconds):
 	data.lock = maxf(0, data.lock - seconds)
 	# Keep unprocessed time for the following frame.
 	var steps = 0
-	while data.elapsed >= interval() and steps < 400:
-		data.elapsed -= interval()
+	while data.elapsed+1e-9 >= interval() and steps < 400:
+		data.elapsed = maxf(0,data.elapsed-interval())
 		tick()
+		if not offline:
+			stats.record_tick(data,data.elapsed)
 		steps += 1

@@ -4,7 +4,11 @@ const GREEN = Color("8aff93")
 const INK = Color("06110e")
 const DIM = Color("81a795")
 const TEXT = Color("def6e4")
-const AQUA = Color("66e3d4")
+const AQUA = Color("50dafa")
+const RED = Color("ff6371")
+const RES_COLORS = [GREEN,AQUA,RED]
+const RES_NAMES = ["点","线","Bug"]
+const ANALYZER = "资源分析器"
 const AMBER = Color("ffc989")
 const EDGE = Color("285240")
 const PANEL = Color("0a1915")
@@ -31,7 +35,8 @@ func number(n):
 	if abs(n) > 10000:
 		var exponent = floori(log(abs(n))/log(10))
 		return str(snappedf(n / pow(10,exponent),0.01))+"e"+str(exponent)
-	return str(snappedf(n,0.01))
+	var rounded = snappedf(n,0.01)
+	return str(roundi(rounded)) if absf(rounded-roundf(rounded))<0.0001 else str(rounded)
 
 func button(rect, title, callback, active = false, enabled = true, hint = ""):
 	var over = rect.has_point(hover) and enabled
@@ -42,14 +47,31 @@ func button(rect, title, callback, active = false, enabled = true, hint = ""):
 	if enabled:
 		actions.append([rect,callback,hint])
 
-func glow(p,r,c):
-	for i in range(6,0,-1):
-		draw_circle(p,r*(1+i*0.46),Color(c,0.023*i),true,-1,true)
-	draw_circle(p,r,c,true,-1,true)
+func resource_shape(index, pos, radius, angle = 0.0, tint = null):
+	var c = RES_COLORS[index] if tint == null else tint
+	match index:
+		0:
+			draw_circle(pos,radius,c,true,-1,true)
+		1:
+			var arm = Vector2.from_angle(angle)*radius*1.25
+			var cap = radius*0.32
+			draw_line(pos-arm,pos+arm,c,2*cap,true)
+			draw_circle(pos-arm,cap,c,true,-1,true)
+			draw_circle(pos+arm,cap,c,true,-1,true)
+		2:
+			for k in range(-2,3):
+				var shift = radius*0.25*(1 if k%2 else -1)
+				fill(Rect2(pos+Vector2(-radius+shift,k*radius*0.4-radius*0.16),Vector2(radius*1.8,radius*0.32)),c)
+
+func hint(rect, content):
+	actions.append([rect,Callable(),content])
 
 func glyph(id,p,c):
 	var lines = []
 	match id:
+		ANALYZER:
+			lines=[[-13,11,-13,-11],[-13,11,13,11],[-10,4,-4,-3,2,1,11,-10]]
+			draw_circle(p+Vector2(11,-10),2.4,c)
 		"科技树":
 			lines = [[-12,9,0,-10,12,9,-12,9]]
 			for v in [Vector2(-12,9),Vector2(12,9),Vector2(0,-10)]:

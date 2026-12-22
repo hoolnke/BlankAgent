@@ -1,6 +1,6 @@
-extends "res://apps.gd"
+extends "res://apps/apps.gd"
 
-const TITLES = ["资源","科技树","知识库","调试","系统","点阵 01","点阵 02",ANALYZER,CALCULATOR]
+var registry = preload("res://desktop/window_registry.gd").new()
 const HEADER = 36
 const ICON_CENTER = Vector2(43,31)
 var windows = {}
@@ -34,7 +34,7 @@ func finish_flights():
 	shapes.clear()
 	auto_queue.clear()
 	pending = [0.0,0.0]
-	displayed = game.data.stock.duplicate()
+	displayed = [game.balance("core.point"),game.balance("core.line")]
 
 func on_bug(count):
 	fault_burst += count
@@ -53,7 +53,7 @@ func release_shape(index):
 			shape.age = maxf(shape.age,game.cfg.board.hold)
 
 func produce(index,path,gains,auto,critical,losses):
-	var id = TITLES[5+index]
+	var id = registry.boards[index]
 	var pos = icons[id]+ICON_CENTER
 	var arm = Vector2.ZERO
 	var rad = game.cfg.point_radius
@@ -75,7 +75,7 @@ func produce(index,path,gains,auto,critical,losses):
 		release_shape(index)
 	if not prefs["飞行动画"] or (auto and not prefs["自动粒子"]):
 		for r in 2:
-			displayed[r] = game.data.stock[r]-pending[r]
+			displayed[r] = game.balance(game.content.columns[r])-pending[r]
 		return
 	for r in 2:
 		pending[r]+=gains[r]
@@ -209,7 +209,7 @@ func move_particle(p,dt):
 			pending[p.r] = maxf(0,pending[p.r]-p.value)
 			if pending[p.r]<0.0000001:
 				pending[p.r]=0.0
-			displayed[p.r] = game.data.stock[p.r]-pending[p.r]
+			displayed[p.r] = game.balance(game.content.columns[p.r])-pending[p.r]
 			icon_flash[p.r] = 1.0
 			return false
 	p.pos += p.vel*dt

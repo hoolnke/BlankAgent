@@ -6,8 +6,8 @@ const DIM = Color("81a795")
 const TEXT = Color("def6e4")
 const AQUA = Color("50dafa")
 const RED = Color("ff6371")
-const RES_COLORS = [GREEN,AQUA,RED]
-const RES_NAMES = ["点","线","Bug"]
+var RES_COLORS = []
+var RES_NAMES = []
 const ANALYZER = "资源分析器"
 const CALCULATOR = "资源计算器"
 const AMBER = Color("ffc989")
@@ -63,6 +63,9 @@ func resource_shape(index, pos, radius, angle = 0.0, tint = null):
 			for k in range(-2,3):
 				var shift = radius*0.25*(1 if k%2 else -1)
 				fill(Rect2(pos+Vector2(-radius+shift,k*radius*0.4-radius*0.16),Vector2(radius*1.8,radius*0.32)),c)
+
+		_:
+			draw_circle(pos,radius,c,true,-1,true)
 
 func hint(rect, content):
 	actions.append([rect,Callable(),content])

@@ -1,7 +1,7 @@
-extends "res://surface.gd"
+extends "res://ui/surface.gd"
 
-const Game = preload("res://game.gd")
-const Stats = preload("res://statistics.gd")
+const Game = preload("res://core/game.gd")
+const Stats = preload("res://core/statistics.gd")
 const SPANS = [10,30,60,300,3600]
 const PAGES = ["实时监测","来源分析","历史统计"]
 const LAYOUTS = ["分栏","列表","卡片"]
@@ -24,8 +24,23 @@ var drag_offset = Vector2.ZERO
 var analyzer_origin = Vector2.ZERO
 var simulation_paused = false
 
+func restore_display(saved):
+	if not saved is Dictionary:
+		return
+	var choices = {"layout":range(LAYOUTS.size()),"plot":range(PLOTS.size()),
+		"axis":range(SCALES.size()),"clock":[0,1],"interval":Stats.PERIODS}
+	for key in choices:
+		if saved.get(key) is int and saved[key] in choices[key]:
+			display_options[key] = saved[key]
+	for key in ["pinned","stock","formula"]:
+		if saved.get(key) is bool:
+			display_options[key] = saved[key]
+	var span = saved.get("span")
+	if (span is float or span is int) and is_finite(span):
+		display_options.span = clampf(span,1.0,86400.0)
+
 func reset_analysis():
-	analysis = {"page":0, "current":0, "chosen":[0], "pins":[], "order":[],
+	analysis = {"resource_ids":game.content.columns.duplicate(), "page":0, "current":0, "chosen":[0], "pins":[], "order":[],
 		"closed":[], "folded":[]}
 	chart_key.clear()
 	source_scroll = 0
@@ -37,9 +52,9 @@ func rate_text(r):
 
 func rate_hint(r):
 	var stats = game.stats
-	var made = stats.rate(r,Stats.EARNED)
-	var lost = stats.rate(r,Stats.LOST)
-	return "原产 "+number(made+lost)+"   损失 "+number(lost)+"   实得 "+number(made)+"   消耗 "+number(stats.rate(r,Stats.SPENT))+"   净增 "+rate_text(r)
+	var made = stats.rate(r,stats.earned_column)
+	var lost = stats.rate(r,stats.lost_column)
+	return "原产 "+number(made+lost)+"   损失 "+number(lost)+"   实得 "+number(made)+"   消耗 "+number(stats.rate(r,stats.spent_column))+"   净增 "+rate_text(r)
 
 func option(key, value):
 	display_options[key] = value
@@ -196,9 +211,9 @@ func monitor(rect,wide):
 	y+=46
 	if not short:
 		var tags = ["原产/s","Bug 损失/s","实得/s","消耗/s"]
-		var made = stats.rate(r,Stats.EARNED)
-		var lost = stats.rate(r,Stats.LOST)
-		var rates = [made+lost,lost,made,stats.rate(r,Stats.SPENT)]
+		var made = stats.rate(r,stats.earned_column)
+		var lost = stats.rate(r,stats.lost_column)
+		var rates = [made+lost,lost,made,stats.rate(r,stats.spent_column)]
 		for j in 4:
 			var width = w/4
 			var pos = x+j*width
@@ -215,11 +230,13 @@ func monitor(rect,wide):
 		button(Rect2(right-94,y,94,30),duration(opt.span),cycle.bind("span",SPANS))
 	y+=42
 	var detail = 42
-	if r!=2:
+	if r<2:
 		detail = 96 if opt.formula else 56
 	plot_rect = Rect2(x,y,w,rect.end.y-y-detail-8)
 	plot_area(plot_rect)
 	y=plot_rect.end.y+8
+	if r>2:
+		return
 	if r==2:
 		label("每个 Bug 对每种资源的单次产量扣减 1，最低为 0",x,y+6,14,DIM,w)
 		return
@@ -231,7 +248,7 @@ func monitor(rect,wide):
 	if opt.formula:
 		var scale_text = "(%s + %s^%.4f)" % [game.required(),number(a.extra),a.exponent] if r==0 else "(1 + %s)^%.4f" % [number(a.extra),a.exponent]
 		label("单次原产 = √%s × %s × %s × %s²" % [number(a.mastery),scale_text,number(a.amp),number(a.iterations)],x,y+36,14,TEXT,w)
-		var loss = 0 if game.skip_loss else game.data.bugs
+		var loss = 0 if game.skip_loss else game.balance("core.bug")
 		label("扣减后 = max(0, %s − %s) = %s" % [number(a.gross),loss,number(maxf(0,a.gross-loss))],x,y+60,14,c,w)
 
 func duration(seconds):

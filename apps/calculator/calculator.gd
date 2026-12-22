@@ -1,4 +1,4 @@
-extends "res://calculator_controls.gd"
+extends "res://apps/calculator/calculator_controls.gd"
 
 const ROW = 32
 const TOP = 101
@@ -271,7 +271,7 @@ func analysis_rows():
 		rows.append(["heading",RES_NAMES[r]+" · 属性敏感度",""])
 		for symbol in Model.FIELDS:
 			var trial = p.duplicate()
-			var key = RES_NAMES[r]+symbol
+			var key = Model.NAMES[r]+symbol
 			trial["mode"+key] = 1
 			var increment = 1 if symbol=="C" else result[symbol]*0.01
 			trial[key] = result[symbol]+increment

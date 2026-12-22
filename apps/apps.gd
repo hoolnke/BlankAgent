@@ -1,5 +1,5 @@
-extends "res://analyzer.gd"
-var sound = preload("res://sound.gd").new()
+extends "res://apps/analyzer/analyzer.gd"
+var sound = preload("res://audio/sound.gd").new()
 var prefs = {"缩放":100,"飞行动画":true,"吸附":true,"飘字":true,"自动粒子":true,"音效":true,"扫描线":true,"背景":0}
 var displayed = [0.0,0.0]
 var slot = 1
@@ -40,7 +40,6 @@ var tab_width = 0.0
 var held = {}
 var auto_paths = {}
 var bug_flash = 0.0
-const SIZES = [75,90,100,110,125,150]
 
 func resource_layout(w,h):
 	var ids = game.stats.seen
@@ -58,11 +57,11 @@ func resources(w,h):
 	for r in ids:
 		var p = resource_centers[r]
 		var c = RES_COLORS[r]
-		var pulse = icon_flash[r]
+		var pulse = icon_flash[r] if r<icon_flash.size() else 0.0
 		if pulse > 0:
 			draw_circle(p,12+pulse*3,Color(c,0.18*pulse),true,-1,true)
 		resource_shape(r,p,7+2*pulse,-0.65,c.lerp(Color.WHITE,pulse))
-		var count = number(displayed[r]) if r<2 else str(game.data.bugs)
+		var count = number(displayed[r]) if r<2 else number(game.balance(game.content.columns[r]))
 		var x = p.x+17
 		if vertical and w>=300:
 			label(RES_NAMES[r],x,p.y-11,15,c)
@@ -96,7 +95,7 @@ func nearest_point(area,pos):
 
 func toggle_loop(index):
 	var old = game.data.running
-	game.toggle(index)
+	game.request("toggle",[index])
 	if old != game.data.running:
 		if old>=0:
 			switch_flash[old] = 0.2
@@ -158,7 +157,7 @@ func board_view(w,h,index):
 			draw_rect(rect,c,false,2)
 		if auto and game.level("死循环"):
 			var text = "%d s" % ceili(d.lock) if d.lock>0 else ("解除锁定" if d.dead else "死循环")
-			button(Rect2(w-235,rect.position.y,92,34),text,game.dead_loop,d.dead,d.lock<=0)
+			button(Rect2(w-235,rect.position.y,92,34),text,game.request.bind("dead_loop"),d.dead,d.lock<=0)
 	if auto:
 		fill(Rect2(14,area.end.y,area.size.x*minf(1,d.elapsed/game.interval()),2),AQUA)
 		if stage_flash>0:
@@ -185,7 +184,7 @@ func choose_tab(id):
 
 func reveal_tabs():
 	for id in [1,2]:
-		var unlocked = game.data.started if id==1 else (game.data.bugs>0 or game.stats.seen.has(2))
+		var unlocked = game.data.started if id==1 else (game.balance("core.bug")>0 or game.stats.seen.has(2))
 		if unlocked and not tab_order.has(id):
 			tab_order.append(id)
 			unread.append(id)
@@ -197,7 +196,7 @@ func select_tech(key):
 	drag_data = pan
 
 func begin_upgrade(key,amount,rect):
-	game.change_level(key,amount)
+	game.request("level",[key,amount])
 	held = {"key":key,"delta":amount,"rect":rect,"window":drag_id,"age":0.0,"next":0.4}
 
 func tech_view(w,h):
@@ -224,7 +223,7 @@ func tech_view(w,h):
 		if game.tech[key].tab == tab:
 			if key == "新世界" and not game.level("感知+"):
 				continue
-			if tab == 2 and game.tech[key].need > d.bugs and keys.size() and game.tech[keys.back()].need > d.bugs:
+			if tab == 2 and game.tech[key].need > game.balance("core.bug") and keys.size() and game.tech[keys.back()].need > game.balance("core.bug"):
 				break
 			keys.append(key)
 	var rows = ceili(float(keys.size())/cols)
@@ -240,7 +239,7 @@ func tech_view(w,h):
 		var active = key == selected
 		var c = GREEN if game.level(key)>0 else DIM
 		fill(rect,Color("173a27") if active else PANEL,GREEN if active else EDGE)
-		label(key,pos.x+9,pos.y+6,15,TEXT if active else c,rect.size.x-12)
+		label(entry.get("name",key),pos.x+9,pos.y+6,15,TEXT if active else c,rect.size.x-12)
 		var status = str(game.level(key))+" / "+str(int(entry.max))
 		if tab==2:
 			status = str(int(entry.need))+" Bug" if not game.level(key) else "已激活"
@@ -254,11 +253,11 @@ func tech_view(w,h):
 	var entry = game.tech[selected]
 	var x = w-side
 	var full = game.level(selected)>=entry.max
-	var allowed = entry.need<=d.bugs and not full and (selected!="新世界" or game.level("感知+"))
+	var allowed = entry.need<=game.balance("core.bug") and not full and (selected!="新世界" or game.level("感知+"))
 	fill(Rect2(x-6,47,side-8,h-61),Color("0c201a"),EDGE)
 	x+=9
 	side-=22
-	label(selected,x,67,21,GREEN)
+	label(entry.get("name",selected),x,67,21,GREEN)
 	label("Lv. %d / %d" % [game.level(selected),entry.max],x,108,16,TEXT)
 	var upgrade_rect = Rect2(x,148,side-16,34)
 	button(upgrade_rect,"已满级" if full else "免费升级",begin_upgrade.bind(selected,1,upgrade_rect),full,allowed)
@@ -269,17 +268,13 @@ func choose_item(key):
 	item_key = key
 
 func place_at(origin):
-	var msg = game.place(item_key,origin,focus_kind)
-	if msg:
-		notify_user(msg)
+	game.request("place",[item_key,origin,focus_kind])
 
 func remove_item():
-	game.data.placed.erase(item_key)
-	game.changed.emit()
+	game.request("remove",[item_key])
 
 func merge_item():
-	if not game.merge(item_key):
-		notify_user("内存不足，可卸下后合成")
+	game.request("merge",[item_key])
 
 func library(w,h):
 	var d = game.data
@@ -333,12 +328,6 @@ func library(w,h):
 	button(Rect2(298,h-56,88,35),"卸下",remove_item,false,game.item(item_key)>0)
 	button(Rect2(w-135,h-56,119,35),"调试获取",Callable(self,"open_window").bind("调试"))
 
-func change_bug(n):
-	if n>0:
-		game.add_bug("调试",n)
-	else:
-		game.data.bugs = maxi(0,game.data.bugs+n)
-
 func debug_view(w,h):
 	var d = game.data
 	label("模拟速度",18,18,15,DIM)
@@ -346,16 +335,16 @@ func debug_view(w,h):
 	for speed in [0,0.5,1,5,20]:
 		button(Rect2(x,13,64,32),"暂停" if speed==0 else str(speed)+"×",func():game.speed=speed,game.speed==speed,not simulation_paused)
 		x+=69
-	label("Bug    "+str(d.bugs),18,70,16,AMBER)
+	label("Bug    "+str(game.balance("core.bug")),18,70,16,AMBER)
 	x=158
 	for n in [-100,-1,1,10,100]:
-		button(Rect2(x,64,56,32),str(n) if n<0 else "+"+str(n),change_bug.bind(n))
+		button(Rect2(x,64,56,32),str(n) if n<0 else "+"+str(n),game.request.bind("bug",[n]))
 		x+=60
 	label("频率   "+number(d.hz)+" Hz",18,115,15,TEXT)
-	button(Rect2(255,111,94,32),"÷ 10",func():d.hz=maxf(2,d.hz/10))
-	button(Rect2(360,111,94,32),"× 10",func():d.hz=minf(2e12,d.hz*10))
-	button(Rect2(18,162,204,34),"忽略 Bug 损失",func():game.skip_loss=not game.skip_loss,game.skip_loss)
-	button(Rect2(233,162,221,34),"强制已解锁的思考",func():game.force_thought=not game.force_thought,game.force_thought)
+	button(Rect2(255,111,94,32),"÷ 10",game.request.bind("frequency",[-1]))
+	button(Rect2(360,111,94,32),"× 10",game.request.bind("frequency",[1]))
+	button(Rect2(18,162,204,34),"忽略 Bug 损失",game.request.bind("skip_loss"),game.skip_loss)
+	button(Rect2(233,162,221,34),"强制已解锁的思考",game.request.bind("force_thought"),game.force_thought)
 	label("科技    "+selected+"   Lv. "+str(game.level(selected)),18,218,15,TEXT)
 	var down = Rect2(338,212,116,32)
 	button(down,"降一级",begin_upgrade.bind(selected,-1,down),false,game.level(selected)>0)
@@ -365,8 +354,8 @@ func debug_view(w,h):
 		var step = (w-30)/4.0
 		button(Rect2(16+(i%4)*step,296+floori(i/4.0)*40,step-6,34),key,choose_item.bind(key),key==item_key)
 		i+=1
-	button(Rect2(18,389,127,33),"获取 1 份",game.grant.bind(item_key,1))
-	button(Rect2(154,389,139,33),"获取 1023 份",game.grant.bind(item_key,1023))
+	button(Rect2(18,389,127,33),"获取 1 份",game.request.bind("grant",[item_key,1]))
+	button(Rect2(154,389,139,33),"获取 1023 份",game.request.bind("grant",[item_key,1023]))
 	button(Rect2(304,389,150,33),"打开知识库",Callable(self,"open_window").bind("知识库"))
 	label("实际损失    "+number(d.lost[0])+" 点   "+number(d.lost[1])+" 线",18,445,14,AMBER,w-36)
 	label("思考 "+str(d.thoughts)+"    递归 "+str(d.recursions)+"    自迭代 "+str(snappedf(d.learning,0.0001)),18,475,14,TEXT,w-36)
@@ -377,27 +366,3 @@ func debug_view(w,h):
 	label("清零进度",18,540,14,AMBER)
 	for target in range(1,4):
 		button(Rect2(107+(target-1)*116,533,106,32),"存档 "+str(target),Callable(self,"ask_reset").bind(target))
-
-func settings(w,h):
-	var y=18
-	for key in ["吸附","飘字","飞行动画","自动粒子","音效","扫描线"]:
-		label(key,18,y+4,16)
-		button(Rect2(w-108,y,88,30),"开启" if prefs[key] else "关闭",Callable(self,"toggle_preference").bind(key),prefs[key],key!="自动粒子" or prefs["飞行动画"])
-		y+=36
-	label("桌面底色",18,y+6,15)
-	for i in background_colors.size():
-		var r = Rect2(w-185+i*43,y,36,32)
-		fill(r,background_colors[i],GREEN if i==prefs["背景"] else EDGE)
-		actions.append([r,func():prefs["背景"]=i,""])
-	y+=46
-	label("界面缩放",18,y+4,15)
-	for i in SIZES.size():
-		var width = (w-116)/6
-		button(Rect2(100+i*width,y,width-3,32),str(SIZES[i])+"%",Callable(self,"set_ui_scale").bind(SIZES[i]),prefs["缩放"]==SIZES[i])
-	y+=46
-	label("自动存档",18,y,16,AQUA)
-	for i in range(1,4):
-		var r=Rect2(18+(i-1)*(w-30)/3,y+37,(w-30)/3-7,38)
-		button(r,"存档 "+str(i),Callable(self,"switch_slot").bind(i),slot==i)
-	button(Rect2(18,h-60,134,38),"立即保存",Callable(self,"save_slot"))
-	label(ProjectSettings.get_setting("application/config/version"),w-181,h-52,14,DIM,161,2,mono)

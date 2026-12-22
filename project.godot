@@ -11,7 +11,7 @@ config_version=5
 [application]
 
 config/name="空白智能体 · 玩法验证"
-config/version="alpha v0.1.1"
+config/version="alpha v0.2.1"
 run/main_scene="res://desktop.tscn"
 config/use_custom_user_dir=true
 config/custom_user_dir_name="BlankAgentDemo"

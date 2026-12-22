@@ -1,4 +1,4 @@
-extends "res://game.gd"
+extends "res://core/game.gd"
 
 # A detached Game instance shares the production formula but never advances a board.
 const NAMES = ["点","线"]
@@ -62,7 +62,7 @@ func snapshot(live):
 	p.hz = d.hz
 	p.points = live.required()
 	p.shape = int(p.points>1)
-	p.bugs = d.bugs
+	p.bugs = live.balance("core.bug")
 	p.dead = int(d.dead)
 	p.stage = live.stage()
 	p.skip = int(live.skip_loss)
@@ -152,7 +152,7 @@ func prepare(p):
 			data.placed[key] = Vector2i.ZERO
 			data.bag[key] = {"rank":p[key]}
 	data.hz = p.hz
-	data.bugs = p.bugs
+	data.balances["core.bug"] = p.bugs
 	data.dead = bool(p.dead)
 	data.focus = p.focus
 	data.learning = p.learning
@@ -220,20 +220,19 @@ func evaluate(p,r,options,source=null):
 	var a = adjusted(p,r,source)
 	var thought = 0.0
 	if level("思考") and r==p.shape:
-		var chance = 1.0 if p.force else 0.05*(level("思考")+level("反思"))
+		var chance = Production.thought_chance(self,p.force)
 		thought = probability(chance,options.mode,options.thought)
 	var eligible = 1.0
 	if r==1 and not p.shape:
-		eligible = probability(0.05*item("幻觉"),options.mode,options.illusion) if required()>=2 else 0.0
+		eligible = probability(Production.illusion_chance(self),options.mode,options.illusion)
 	var deduction = 0 if p.skip else p.bugs
-	var loss = minf(deduction,a.gross)
+	var loss = Production.loss(a.gross,p.bugs,p.skip)
 	var net = a.gross-loss
-	var times = 1 + (floor(p.bugs/100.0) if item("缺陷美") else 0)
-	var bonus = times*maxi(1,level("总结")*2)
-	var unit = pow(10,mini(100,item("近似值")-1)) if item("近似值") else 0.0
-	# Round each outcome before weighting it. Rounding the mean biases the result.
-	var low = ceil(net/unit)*unit if unit else net
-	var high = ceil((net+bonus)/unit)*unit if unit else net+bonus
+	var times = Production.thought_count(p.bugs,item("缺陷美"))
+	var bonus = Production.thought_bonus(times,level("总结"))
+	var precision = item("近似值")
+	var low = Production.rounded(net,precision)
+	var high = Production.rounded(net+bonus,precision)
 	var gain = lerpf(low,high,thought)*eligible
 	var speed_info = production_rate(p)
 	var result = {"a":a,"M":a.mastery,"B":a.extra,"I":a.amp,"X":a.exponent,
@@ -248,7 +247,7 @@ func evaluate(p,r,options,source=null):
 func project(p,count,step):
 	var future = p.duplicate()
 	future.learning += step*floor(maxf(0,count))
-	var generated = floor(future.learning+1e-9)-floor(p.learning+1e-9)
+	var generated = Production.learning_bugs(p.learning,future.learning)
 	future.bugs += generated
 	future.generated += generated
 	return future

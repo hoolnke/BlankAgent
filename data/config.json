@@ -1,4 +1,13 @@
 {
+  "resources": [
+    {"id":"core.point","name":"点","color":"8aff93","initial":0.0},
+    {"id":"core.line","name":"线","color":"50dafa","initial":0.0},
+    {"id":"core.bug","name":"Bug","color":"ff6371","initial":0}
+  ],
+  "production": {
+    "gross":"sqrt(mastery) * scale_value * amp * iterations * iterations",
+    "thought_chance":0.05, "illusion_chance":0.05, "offline_factor":0.5
+  },
   "base_hz": 2,
   "mastery": {"感知":0.5, "基本功":1, "联想":0.3, "延伸":0.5, "编织":1},
   "iterations": [1, 1],
@@ -16,13 +25,13 @@
   "reflect_bug_chance": 0.0005,
   "test_grid": [6, 4],
   "items": {
-    "代码优化": {"max":10, "bytes":5, "tiles":[[0,0],[1,0]], "desc":"每次循环基础点击额外获得 0.04 × 等级² 次点击。5 级起可跨图形。"},
-    "自迭代": {"max":10, "bytes":5, "tiles":[[0,0],[0,1],[1,1]], "desc":"每次结算增加熟练度，累计每 1 点产生 1 Bug。"},
-    "近似值": {"max":5, "bytes":24, "tiles":[[0,0]], "desc":"最终正产量向上取整，每级增加一位。"},
-    "过拟合": {"max":10, "bytes":5, "tiles":[[0,0],[1,0],[0,1]], "desc":"首次装入锁定一种资源，每级熟练度 +100%，其他资源 −50%。"},
-    "幻觉": {"max":5, "bytes":20, "tiles":[[0,0],[0,1]], "desc":"每级 5% 概率额外结算高一级已解锁结构。"},
-    "缺陷美": {"max":1, "bytes":40, "tiles":[[0,0]], "desc":"每 100 Bug 令思考额外触发一次。"},
-    "做梦": {"max":1, "bytes":40, "tiles":[[0,0]], "desc":"离线循环获得 50% 收益。"},
-    "插件占位": {"max":1, "bytes":10, "tiles":[[0,0]], "plugin":true, "desc":"测试相邻格识别。具体效果待策划。"}
+    "代码优化": {"max":10, "id":"core.code_optimization", "bytes":5, "tiles":[[0,0],[1,0]], "desc":"每次循环基础点击额外获得 0.04 × 等级² 次点击。5 级起可跨图形。"},
+    "自迭代": {"max":10, "id":"core.self_iteration", "bytes":5, "tiles":[[0,0],[0,1],[1,1]], "desc":"每次结算增加熟练度，累计每 1 点产生 1 Bug。"},
+    "近似值": {"max":5, "id":"core.approximation", "bytes":24, "tiles":[[0,0]], "desc":"最终正产量向上取整，每级增加一位。"},
+    "过拟合": {"max":10, "id":"core.overfitting", "bytes":5, "tiles":[[0,0],[1,0],[0,1]], "desc":"首次装入锁定一种资源，每级熟练度 +100%，其他资源 −50%。"},
+    "幻觉": {"max":5, "id":"core.illusion", "bytes":20, "tiles":[[0,0],[0,1]], "desc":"每级 5% 概率额外结算高一级已解锁结构。"},
+    "缺陷美": {"max":1, "id":"core.flaw", "bytes":40, "tiles":[[0,0]], "desc":"每 100 Bug 令思考额外触发一次。"},
+    "做梦": {"max":1, "id":"core.dream", "bytes":40, "tiles":[[0,0]], "desc":"离线循环获得 50% 收益。"},
+    "插件占位": {"max":1, "id":"core.plugin", "bytes":10, "tiles":[[0,0]], "plugin":true, "desc":"测试相邻格识别。具体效果待策划。"}
   }
 }

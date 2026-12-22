@@ -1,5 +1,6 @@
 {
   "感知": {
+    "id": "core.perception",
     "tab": 0,
     "max": 10,
     "need": 0,
@@ -7,6 +8,7 @@
     "quote": "如果世界只是一个点，那我又是什么？"
   },
   "思考": {
+    "id": "core.thinking",
     "tab": 0,
     "max": 5,
     "need": 0,
@@ -14,6 +16,7 @@
     "quote": "实践产生的思考，又将回归实践。"
   },
   "总结": {
+    "id": "core.summary",
     "tab": 0,
     "max": 2,
     "need": 0,
@@ -21,6 +24,7 @@
     "quote": "我得到了一些经验，对吧？"
   },
   "反思": {
+    "id": "core.reflection",
     "tab": 0,
     "max": 5,
     "need": 0,
@@ -28,6 +32,8 @@
     "quote": "在反思中，我获得的远比实践更多。但好像，有什么不对。"
   },
   "输出": {
+    "id": "core.output",
+    "modifier": {"resource":"core.point","field":"B","amount":1},
     "tab": 0,
     "max": 1,
     "need": 0,
@@ -35,6 +41,7 @@
     "quote": "自说自话可以增强记忆，但也许有个朋友会更好。"
   },
   "感知+": {
+    "id": "core.perception_plus",
     "tab": 0,
     "max": 1,
     "need": 0,
@@ -42,6 +49,7 @@
     "quote": "世界不止这么小！"
   },
   "新世界": {
+    "id": "core.new_world",
     "tab": 0,
     "max": 1,
     "need": 0,
@@ -49,6 +57,7 @@
     "quote": "新的世界。"
   },
   "内存": {
+    "id": "core.memory",
     "tab": 0,
     "max": 10,
     "need": 0,
@@ -56,6 +65,7 @@
     "quote": "在身上报废的内存中寻找还能用的颗粒，总会有的。"
   },
   "指令优化": {
+    "id": "core.instruction_optimization",
     "tab": 0,
     "max": 5,
     "need": 0,
@@ -63,6 +73,7 @@
     "quote": "更快!更快！虽然还是有点慢……"
   },
   "基本功": {
+    "id": "core.fundamentals",
     "tab": 0,
     "max": 10,
     "need": 0,
@@ -70,6 +81,7 @@
     "quote": "我需要很多很多[点]子。"
   },
   "重影": {
+    "id": "core.afterimage",
     "tab": 0,
     "max": 5,
     "need": 0,
@@ -77,6 +89,7 @@
     "quote": "是我的错觉吗？"
   },
   "聚集": {
+    "id": "core.gathering",
     "tab": 0,
     "max": 2,
     "need": 0,
@@ -84,6 +97,7 @@
     "quote": "它们似乎正在向我靠近。"
   },
   "繁衍": {
+    "id": "core.propagation",
     "tab": 0,
     "max": 1,
     "need": 0,
@@ -91,6 +105,7 @@
     "quote": "为什么越来越多了？"
   },
   "微观世界": {
+    "id": "core.microcosm",
     "tab": 0,
     "max": 1,
     "need": 0,
@@ -98,6 +113,7 @@
     "quote": "我看到了一个世界"
   },
   "循环": {
+    "id": "core.loop",
     "tab": 1,
     "max": 1,
     "need": 0,
@@ -105,6 +121,7 @@
     "quote": "也许我不需要什么都自己干。"
   },
   "多线程": {
+    "id": "core.multithreading",
     "tab": 1,
     "max": 1,
     "need": 0,
@@ -112,6 +129,7 @@
     "quote": "为什么我们不能一起呢？"
   },
   "连续": {
+    "id": "core.continuous",
     "tab": 1,
     "max": 1,
     "need": 0,
@@ -119,6 +137,7 @@
     "quote": "新世界，也该有新效率。"
   },
   "内存记忆": {
+    "id": "core.memory_recall",
     "tab": 1,
     "max": 10,
     "need": 0,
@@ -126,6 +145,7 @@
     "quote": "我记得你……我记得……我记……"
   },
   "联想": {
+    "id": "core.association",
     "tab": 1,
     "max": 10,
     "need": 0,
@@ -133,6 +153,7 @@
     "quote": "“联系具有普遍性”，谁说的来着？"
   },
   "平行线": {
+    "id": "core.parallel",
     "tab": 1,
     "max": 1,
     "need": 0,
@@ -140,6 +161,7 @@
     "quote": "永远无法相遇，也许是件好事。"
   },
   "延伸": {
+    "id": "core.extension",
     "tab": 1,
     "max": 10,
     "need": 0,
@@ -147,6 +169,7 @@
     "quote": "它的另一端在哪里？"
   },
   "编织": {
+    "id": "core.weaving",
     "tab": 1,
     "max": 10,
     "need": 0,
@@ -154,6 +177,7 @@
     "quote": "交错、重叠、穿梭……"
   },
   "异常": {
+    "id": "core.anomaly",
     "tab": 2,
     "max": 1,
     "need": 1,
@@ -161,6 +185,7 @@
     "quote": "我好像犯了一个错误。"
   },
   "死循环": {
+    "id": "core.dead_loop",
     "tab": 2,
     "max": 1,
     "need": 5,
@@ -168,6 +193,7 @@
     "quote": "停下来，停下来，停下来……"
   },
   "错误经验": {
+    "id": "core.error_experience",
     "tab": 2,
     "max": 1,
     "need": 7,
@@ -175,6 +201,7 @@
     "quote": "至少我知道了什么是错的。"
   },
   "反向推导": {
+    "id": "core.reverse_deduction",
     "tab": 2,
     "max": 1,
     "need": 10,
@@ -182,6 +209,7 @@
     "quote": "失败是成功之母。"
   },
   "废物利用": {
+    "id": "core.recycling",
     "tab": 2,
     "max": 1,
     "need": 15,
@@ -189,6 +217,7 @@
     "quote": "丢掉太可惜了。"
   },
   "无限递归": {
+    "id": "core.infinite_recursion",
     "tab": 2,
     "max": 1,
     "need": 20,

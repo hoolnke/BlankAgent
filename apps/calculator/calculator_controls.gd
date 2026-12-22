@@ -1,6 +1,6 @@
-extends "res://effects.gd"
+extends "res://effects/effects.gd"
 
-const Model = preload("res://calculator_model.gd")
+const Model = preload("res://apps/calculator/calculator_model.gd")
 const CALC_PAGES = ["实时计算","模拟计算","收益分析","变化曲线"]
 const CALC_GROUPS = ["结算","科技","知识","成长","点属性","线属性"]
 const CALC_REFRESH = [0.1,0.25,0.5,1.0,2.0]
@@ -54,6 +54,43 @@ func calc_save():
 		"simulation":calc_sim,"presets":calc_presets,"unlimited":calc_unlimited,
 		"resources":calc_resources,"options":calc_options,"range":calc_range,
 		"axis":calc_axis,"secondary":calc_axis_b,"metric":calc_metric,"log":calc_log}
+
+func valid_calculator(saved):
+	if not model.specs:
+		model.setup()
+	if saved.get("refresh",1) not in range(CALC_REFRESH.size()) or saved.get("digits",4) not in range(13):
+		return false
+	if saved.get("metric",1) not in range(Model.METRICS.size()) or not model.axis_names.has(saved.get("axis","游戏秒数")):
+		return false
+	if saved.get("secondary","") != "" and not model.axis_names.has(saved.secondary):
+		return false
+	var resources = saved.get("resources",[0])
+	if not resources is Array or resources.is_empty():
+		return false
+	for resource in resources:
+		if resource not in [0,1]:
+			return false
+	for key in ["presets","simulation","options","range"]:
+		if not saved.get(key,{}) is Dictionary:
+			return false
+	if saved.get("simulation",{}) and model.clean(saved.simulation).is_empty():
+		return false
+	for title in saved.get("presets",{}):
+		if not title is String or model.clean(saved.presets[title]).is_empty():
+			return false
+	if saved.has("options"):
+		if saved.options.get("mode") not in range(Model.MODES.size()):
+			return false
+		if not saved.options.get("thought") is bool or not saved.options.get("illusion") is bool:
+			return false
+	if saved.has("range"):
+		for key in ["起点","终点","步长","预测秒数"]:
+			var value = saved.range.get(key)
+			if not (value is float or value is int) or not is_finite(value):
+				return false
+		if saved.range["步长"] <= 0 or saved.range["起点"]>=saved.range["终点"]:
+			return false
+	return true
 
 func calc_restore(saved):
 	jump_to = ""

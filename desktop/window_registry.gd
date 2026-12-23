@@ -1,54 +1,47 @@
 extends RefCounted
 
-const Settings = preload("res://apps/settings.gd")
-
+const Catalog = preload("res://apps/apps.gd")
+const PackWindow = preload("res://desktop/pack_window.gd")
 var apps = {}
 var by_id = {}
-var boards = []
 var initial = []
 var icon_order = []
 
-func register(id,title,minimum,rect,draw,opened = false,handlers = {}):
-	if by_id.has(id) or apps.has(title) or not draw.is_valid():
-		push_error("软件注册失败 "+id+" / "+title)
+func register(app,desktop):
+	if app in apps.values():
 		return false
-	apps[title] = {"id":id,"minimum":minimum,"rect":rect,"draw":draw,"handlers":handlers}
-	by_id[id] = title
-	icon_order.append(title)
-	if opened:
-		initial.append(title)
+	app.ui = desktop
+	app.setup()
+	if by_id.has(app.id) or apps.has(app.title) or app.id.is_empty() or app.title.is_empty():
+		app.dispose()
+		return false
+	apps[app.title] = app
+	by_id[app.id] = app.title
+	icon_order.append(app.title)
+	if app.opened:
+		initial.append(app.title)
 	return true
 
-func install(desktop,screen,packs):
-	apps.clear()
-	by_id.clear()
-	boards.clear()
-	initial.clear()
-	icon_order.clear()
-	var width = minf(640,screen.x*0.345)
-	var x = minf(width+152,maxf(120,screen.x-710))
-	var tree = Rect2(x,64,minf(1200,screen.x-x-30),minf(800,screen.y-86))
-	var calculator = Rect2((screen-Vector2(1400,900)).max(Vector2.ZERO)/2,Vector2(1400,900))
-	register("core.resources","资源",Vector2(192,180),Rect2(128,64,minf(width,480),240),desktop.resources,true)
-	register("core.technology","科技树",Vector2(680,528),tree,desktop.tech_view,true)
-	register("core.library","知识库",Vector2(572,542),Rect2(320,124,900,650),desktop.library)
-	register("core.debug","调试",Vector2(493,610),Rect2(190,82,640,720),desktop.debug_view)
-	register("core.settings","系统",Vector2(516,538),Rect2(340,128,720,540),Settings.draw.bind(desktop))
-	register("core.analyzer",desktop.ANALYZER,Vector2(730,605),Rect2(240,90,1200,800),desktop.analyzer_view)
-	register("core.calculator",desktop.CALCULATOR,Vector2(760,600),calculator,desktop.calculator_view,false,
-		{"input":desktop.calculator_input,"close":desktop.calc_page_change.bind(0)})
-	for i in desktop.game.data.boards.size():
-		var title = "点阵 %02d" % (i+1)
-		var rect = Rect2(128,324,width,480) if not i else Rect2(410,240,640,480)
-		register("core.board."+str(i),title,Vector2(286,250),rect,desktop.board_view.bind(i),i==0)
-		boards.append(title)
+func find(id):
+	return apps.get(by_id.get(id,""))
+
+func unregister(app):
+	apps.erase(app.title)
+	by_id.erase(app.id)
+	initial.erase(app.title)
+	icon_order.erase(app.title)
+	app.dispose()
+
+func install(desktop,packs):
+	Catalog.install(desktop)
 	for pack in packs:
-		for app in pack.get("apps",[]):
-			var handlers = {}
-			for key in ["input","close"]:
-				if app.has(key):
-					handlers[key] = app[key].bind(desktop)
-			register(app.id,app.title,app.minimum,app.rect,app.draw.bind(desktop),false,handlers)
+		for definition in pack.get("apps",[]):
+			if not definition.get("draw") is Callable or not definition.draw.is_valid():
+				push_error("软件缺少有效的绘制回调 "+definition.id)
+				continue
+			var app = PackWindow.new()
+			app.definition = definition
+			desktop.install_app(app)
 
 func identities():
 	var ids = {}
@@ -56,32 +49,40 @@ func identities():
 		ids[title] = apps[title].id
 	return ids
 
-# Resolve saved titles through stable IDs before validating the layout.
+# Old saves use display titles. Newer saves resolve renamed windows by ID.
+# Keep unavailable windows out of live layout and retain their geometry on disk.
 func restore_titles(saved):
-	if not saved.has("window_ids"):
-		return true
-	if not saved.window_ids is Dictionary:
+	var ids = saved.get("window_ids",Catalog.LEGACY_IDS)
+	if not ids is Dictionary:
 		return false
+	var missing = {}
+	var indexed = saved.has("window_ids")
 	for field in ["windows","icons"]:
 		if not saved.get(field) is Dictionary:
 			return false
 		var restored = {}
 		for title in saved[field]:
-			var id = saved.window_ids.get(title)
-			if not id is String:
+			var id = ids.get(title,"")
+			if not title is String or not id is String or (indexed and id.is_empty()):
 				return false
-			if by_id.has(id):
-				restored[by_id[id]] = saved[field][title]
+			var name = by_id.get(id,"") if id else title
+			if apps.has(name):
+				restored[name] = saved[field][title]
+			else:
+				if not missing.has(title):
+					missing[title] = {"id":id}
+				missing[title][field] = saved[field][title]
 		saved[field] = restored
 	for field in ["order","stack"]:
-		if not saved.get(field) is Array:
+		if not saved.get(field,[]) is Array or ((indexed or field=="order") and not saved.has(field)):
 			return false
 		var restored = []
-		for title in saved[field]:
-			var id = saved.window_ids.get(title)
-			if not id is String:
+		for title in saved.get(field,[]):
+			if not title is String or (indexed and not ids.get(title) is String):
 				return false
-			if by_id.has(id):
-				restored.append(by_id[id])
+			var name = by_id.get(ids.get(title),"") if ids.has(title) else title
+			if apps.has(name):
+				restored.append(name)
 		saved[field] = restored
+	saved["missing_windows"] = missing
 	return true

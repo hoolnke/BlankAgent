@@ -106,3 +106,6 @@ func action_at(pos):
 		if actions[i][0].has_point(pos):
 			return actions[i]
 	return []
+
+func info(content,x,y,w,lines=3):
+	draw_multiline_string(face,Vector2(x,y+face.get_ascent(14)),content,0,w,14,lines,DIM)

@@ -7,40 +7,40 @@ const EXPRESSIONS = [
 	["√","M"," × (1 + Δ","B",")","^X"," × ","I"," × ","C","^2"]
 ]
 
-func calculator_view(w,h):
+func draw(w,h):
 	calc_update()
 	calc_width = clampf(w*0.25,244,320)
 	calc_focus = ""
 	for hit in calc_hits:
-		if hit.has("symbol") and hit.rect.has_point(hover):
+		if hit.has("symbol") and hit.rect.has_point(ui.hover):
 			calc_focus = hit.symbol
 	calc_hits.clear()
 	for i in 4:
-		button(Rect2(12+94*i,10,90,32),CALC_PAGES[i],calc_page_change.bind(i),i==calc_page)
-	var status = "模拟 · 暂停中" if simulation_paused else ("已冻结" if calc_frozen else "实时")
-	label(status,w-362,16,14,AMBER if simulation_paused else GREEN,103,2)
-	button(Rect2(w-249,10,76,32),"继续显示" if calc_frozen else "冻结显示",func(): calc_frozen=not calc_frozen,calc_frozen,not simulation_paused)
-	button(Rect2(w-168,10,74,32),str(CALC_REFRESH[calc_refresh])+" 秒",next_refresh,false,true,"实时刷新间隔")
-	button(Rect2(w-89,10,77,32),str(calc_digits)+" 位",pick_digits,false,true,"显示小数位数")
+		ui.button(Rect2(12+94*i,10,90,32),CALC_PAGES[i],calc_page_change.bind(i),i==calc_page)
+	var status = "模拟 · 暂停中" if ui.simulation_paused else ("已冻结" if calc_frozen else "实时")
+	ui.label(status,w-362,16,14,ui.AMBER if ui.simulation_paused else ui.GREEN,103,2)
+	ui.button(Rect2(w-249,10,76,32),"继续显示" if calc_frozen else "冻结显示",func(): calc_frozen=not calc_frozen,calc_frozen,not ui.simulation_paused)
+	ui.button(Rect2(w-168,10,74,32),str(CALC_REFRESH[calc_refresh])+" 秒",next_refresh,false,true,"实时刷新间隔")
+	ui.button(Rect2(w-89,10,77,32),str(calc_digits)+" 位",pick_digits,false,true,"显示小数位数")
 	for r in 2:
-		button(Rect2(12+67*r,54,63,32),RES_NAMES[r],toggle_calc_resource.bind(r),r in calc_resources)
-	button(Rect2(146,54,85,32),"并排比较",show_both,calc_resources.size()==2)
+		ui.button(Rect2(12+67*r,54,63,32),ui.RES_NAMES[r],toggle_calc_resource.bind(r),r in calc_resources)
+	ui.button(Rect2(146,54,85,32),"并排比较",show_both,calc_resources.size()==2)
 	var x = calc_width+12
-	button(Rect2(x,54,113,32),Model.MODES[calc_options.mode]+" ▾",pick_probability)
+	ui.button(Rect2(x,54,113,32),Model.MODES[calc_options.mode]+" ▾",pick_probability)
 	if calc_options.mode==2:
-		button(Rect2(x+119,54,76,32),"思考",toggle_chance.bind("thought"),calc_options.thought)
-		button(Rect2(x+201,54,76,32),"幻觉",toggle_chance.bind("illusion"),calc_options.illusion)
+		ui.button(Rect2(x+119,54,76,32),"思考",toggle_chance.bind("thought"),calc_options.thought)
+		ui.button(Rect2(x+201,54,76,32),"幻觉",toggle_chance.bind("illusion"),calc_options.illusion)
 	else:
-		label("思考与幻觉按所选规则结算",x+125,60,13,DIM,w-x-246)
+		ui.label("思考与幻觉按所选规则结算",x+125,60,13,ui.DIM,w-x-246)
 	if calc_page>=2:
-		button(Rect2(w-122,54,110,32),"用实时数据" if simulation_paused else "用模拟数据",switch_dataset)
-	draw_line(Vector2(0,94),Vector2(w,94),EDGE)
-	draw_line(Vector2(calc_width,94),Vector2(calc_width,h),EDGE)
+		ui.button(Rect2(w-122,54,110,32),"用实时数据" if ui.simulation_paused else "用模拟数据",switch_dataset)
+	ui.draw_line(Vector2(0,94),Vector2(w,94),ui.EDGE)
+	ui.draw_line(Vector2(calc_width,94),Vector2(calc_width,h),ui.EDGE)
 	if calc_page==3:
 		curve_controls(h)
 		draw_curves(Rect2(calc_width+20,TOP+8,w-calc_width-40,h-TOP-25))
 	else:
-		if simulation_paused:
+		if ui.simulation_paused:
 			simulation_controls(h)
 		else:
 			live_controls(h)
@@ -56,7 +56,7 @@ func show_both():
 
 func switch_dataset():
 	var page = calc_page
-	calc_page_change(0 if simulation_paused else 1)
+	calc_page_change(0 if ui.simulation_paused else 1)
 	calc_page = page
 
 func pick_digits():
@@ -90,18 +90,18 @@ func toggle_chance(key):
 func live_controls(h):
 	var p = calc_live
 	var w = calc_width-26
-	label("当前图形",15,TOP+8,14,DIM)
-	label("两点连线" if p.shape else "单点",15,TOP+32,23,GREEN)
+	ui.label("当前图形",15,TOP+8,14,ui.DIM)
+	ui.label("两点连线" if p.shape else "单点",15,TOP+32,23,ui.GREEN)
 	var y = TOP+79
 	for pair in [["频率 F",p.hz],["资源指数 X",calc_results[0].X],["持有 Bug",p.bugs],["累计熟练度",p.learning],["本次生效",calc_results[0].active]]:
-		label(pair[0],15,y,14,DIM)
-		calc_value(pair[1],Rect2(101,y-4,w-86,27),TEXT)
+		ui.label(pair[0],15,y,14,ui.DIM)
+		calc_value(pair[1],Rect2(101,y-4,w-86,27),ui.TEXT)
 		y += 31
-	label("自迭代 · "+("已装备" if p["装备自迭代"] else "未装备"),15,y+6,15,AQUA)
-	button(Rect2(14,y+39,w,32),"模拟装备自迭代",try_learning,false,not p["装备自迭代"])
-	button(Rect2(14,y+79,w,32),"预测 "+str(calc_range["预测秒数"])+" 秒",range_prompt.bind("预测秒数"))
+	ui.label("自迭代 · "+("已装备" if p["装备自迭代"] else "未装备"),15,y+6,15,ui.AQUA)
+	ui.button(Rect2(14,y+39,w,32),"模拟装备自迭代",try_learning,false,not p["装备自迭代"])
+	ui.button(Rect2(14,y+79,w,32),"预测 "+str(calc_range["预测秒数"])+" 秒",range_prompt.bind("预测秒数"))
 	if h>550:
-		info("悬停查看完整数值，单击字母定位来源，右键复制。",15,h-71,w)
+		ui.info("悬停查看完整数值，单击字母定位来源，右键复制。",15,h-71,w)
 
 func set_group(i):
 	calc_group = i
@@ -110,16 +110,16 @@ func set_group(i):
 func simulation_controls(h):
 	var w = calc_width-22
 	var half = (w-4)/2
-	button(Rect2(11,TOP,half,29),"读取游戏数据",func(): calc_use(model.snapshot(game)))
-	button(Rect2(15+half,TOP,half,29),"初始值",func(): calc_use(model.defaults))
-	button(Rect2(11,TOP+34,half,29),"已解除限制" if calc_unlimited else "正常限制",calc_limits,calc_unlimited,true,"正常限制检查科技门槛、内存和格子")
-	button(Rect2(15+half,TOP+34,half,29),"恢复等级上限",cap_levels)
+	ui.button(Rect2(11,TOP,half,29),"读取游戏数据",func(): calc_use(model.snapshot(game)))
+	ui.button(Rect2(15+half,TOP,half,29),"初始值",func(): calc_use(model.defaults))
+	ui.button(Rect2(11,TOP+34,half,29),"已解除限制" if calc_unlimited else "正常限制",calc_limits,calc_unlimited,true,"正常限制检查科技门槛、内存和格子")
+	ui.button(Rect2(15+half,TOP+34,half,29),"恢复等级上限",cap_levels)
 	var titles = ["方案","保存","删除","导入","导出"]
 	var callbacks = [choose_preset,name_preset,delete_preset,calc_file.bind(false),calc_file.bind(true)]
 	for i in titles.size():
-		button(Rect2(11+i*w/5,TOP+68,w/5-2,28),titles[i],callbacks[i],false,i!=2 or not calc_presets.is_empty())
+		ui.button(Rect2(11+i*w/5,TOP+68,w/5-2,28),titles[i],callbacks[i],false,i!=2 or not calc_presets.is_empty())
 	for i in CALC_GROUPS.size():
-		button(Rect2(11+(i%3)*w/3,TOP+106+floori(i/3.0)*31,w/3-3,28),CALC_GROUPS[i],set_group.bind(i),i==calc_group)
+		ui.button(Rect2(11+(i%3)*w/3,TOP+106+floori(i/3.0)*31,w/3-3,28),CALC_GROUPS[i],set_group.bind(i),i==calc_group)
 	var keys = model.groups[CALC_GROUPS[calc_group]]
 	var top = TOP+177
 	var count = maxi(1,floori((h-top-35)/56.0))
@@ -132,8 +132,8 @@ func simulation_controls(h):
 		help = "两项速率填 0 表示自动"
 	if calc_group>=4:
 		help = "点击模式切换 · 双击公式可编辑"
-	label(help,12,h-29,12,DIM,w-49)
-	label("%d/%d" % [mini(calc_side+count,keys.size()),keys.size()],calc_width-63,h-29,12,DIM,52,2)
+	ui.label(help,12,h-29,12,ui.DIM,w-49)
+	ui.label("%d/%d" % [mini(calc_side+count,keys.size()),keys.size()],calc_width-63,h-29,12,ui.DIM,52,2)
 
 func choose_preset():
 	ask_choices("读取方案",BUILT_INS+calc_presets.keys(),calc_preset)
@@ -148,34 +148,34 @@ func param_row(key,y,w):
 	var spec = model.specs[key]
 	var title = spec.title
 	var value = calc_sim[key]
-	var color = TEXT
+	var color = ui.TEXT
 	var mode_key = "mode"+key
 	var item = model.cfg.items.has(key)
 	if item or model.tech.has(key):
 		var cap = model.normal_cap(key)
 		title += "   Lv."+str(value)+" / "+str(cap)
 		if value>cap:
-			color = AMBER
+			color = ui.AMBER
 		if item:
 			var on = calc_sim[model.equipped_keys[key]]
-			button(Rect2(w-60,y,70,22),"已装备" if on else "未装备",calc_edit.bind(model.equipped_keys[key],1-on),on==1)
+			ui.button(Rect2(w-60,y,70,22),"已装备" if on else "未装备",calc_edit.bind(model.equipped_keys[key],1-on),on==1)
 	if calc_sim.has(mode_key):
 		var mode = calc_sim[mode_key]
-		button(Rect2(w-65,y,75,22),["跟随","固定值","额外加成"][mode],change_mode.bind(key),mode>0)
+		ui.button(Rect2(w-65,y,75,22),["跟随","固定值","额外加成"][mode],change_mode.bind(key),mode>0)
 		if not mode:
 			value = calc_results[Model.NAMES.find(key.left(1))][key.right(1)]
-	label(title,12,y,14,color,w-73 if item or calc_sim.has(mode_key) else w)
+	ui.label(title,12,y,14,color,w-73 if item or calc_sim.has(mode_key) else w)
 	var rect = Rect2(45,y+23,w-68,28)
 	if spec.max==1 and spec.min==0:
 		var text = "开启" if value else "关闭"
 		if key in ["focus","shape"]:
 			text = Model.NAMES[int(value)]
-		button(Rect2(12,y+23,w-2,28),text,calc_edit.bind(key,1-value),bool(value))
+		ui.button(Rect2(12,y+23,w-2,28),text,calc_edit.bind(key,1-value),bool(value))
 		return
-	button(Rect2(11,y+23,31,28),"−",calc_bump.bind(key,-1))
-	button(Rect2(w-20,y+23,31,28),"+",calc_bump.bind(key,1))
+	ui.button(Rect2(11,y+23,31,28),"−",calc_bump.bind(key,-1))
+	ui.button(Rect2(w-20,y+23,31,28),"+",calc_bump.bind(key,1))
 	var text = str(int(value)) if spec.int else calc_fmt(value)
-	button(rect,text,edit_param.bind(key,value),false,true,calc_exact(value)+" · 滚轮调整，Shift ±10")
+	ui.button(rect,text,edit_param.bind(key,value),false,true,calc_exact(value)+" · 滚轮调整，Shift ±10")
 	calc_hits.append({"rect":rect,"key":key,"copy":calc_exact(value)})
 
 func edit_param(key,value):
@@ -233,7 +233,7 @@ func result_rows():
 				var key = Model.NAMES[r]+symbol
 				var mode = calc_parameters()["mode"+key]
 				if mode:
-					rows.append(["text",RES_NAMES[r]+(" · 固定值 " if mode==1 else " · 额外加成 ")+calc_fmt(calc_parameters()[key])])
+					rows.append(["text",ui.RES_NAMES[r]+(" · 固定值 " if mode==1 else " · 额外加成 ")+calc_fmt(calc_parameters()[key])])
 	rows.append(["heading","自迭代 · 成长预测","learning"])
 	if calc_open.learning:
 		var p = calc_parameters()
@@ -262,13 +262,13 @@ func analysis_rows():
 		var result = calc_results[r]
 		if not calc_cache.has(r):
 			calc_cache[r] = model.compare(p,r,calc_options,result)
-		rows.append(["heading",RES_NAMES[r]+" · 单次 "+calc_fmt(result.gain)+"    按升一级增量排序",""])
+		rows.append(["heading",ui.RES_NAMES[r]+" · 单次 "+calc_fmt(result.gain)+"    按升一级增量排序",""])
 		rows.append(["text","各项独立移除后复算，贡献率以当前收益为分母。"])
 		rows.append(["comparison",["来源","移除后","贡献量","贡献率","升一级","至满级","升级/s"]])
 		for entry in calc_cache[r]:
 			var share = calc_fmt(100*entry.contribution/result.gain)+"%" if result.gain else "—"
 			rows.append(["comparison",[entry.key+" "+str(entry.rank),entry.removed,entry.contribution,share,entry.next,entry.full,entry.speed]])
-		rows.append(["heading",RES_NAMES[r]+" · 属性敏感度",""])
+		rows.append(["heading",ui.RES_NAMES[r]+" · 属性敏感度",""])
 		for symbol in Model.FIELDS:
 			var trial = p.duplicate()
 			var key = Model.NAMES[r]+symbol
@@ -295,23 +295,23 @@ func draw_calc_rows(rows,x,w,h):
 		var row = rows[i+calc_scroll]
 		var y = TOP+i*ROW
 		if i%2==1:
-			fill(Rect2(x,y,w,ROW),Color("0c211a"))
+			ui.fill(Rect2(x,y,w,ROW),Color("0c211a"))
 		var column = w/calc_resources.size()
 		var indent = minf(160,w*0.31)
 		var width = (w-indent)/calc_resources.size()
 		match row[0]:
 			"heading":
-				fill(Rect2(x,y,w,ROW-2),Color("15372a"))
+				ui.fill(Rect2(x,y,w,ROW-2),Color("15372a"))
 				var key = row[2]
 				var title = row[1]
 				if key:
 					title = ("−   " if calc_open[key] else "+   ")+title
-					actions.append([Rect2(x,y,w,ROW),toggle_row.bind(key),"展开 / 收起"])
-				label(title,x+9,y+5,15,GREEN,w-14)
+					ui.actions.append([Rect2(x,y,w,ROW),toggle_row.bind(key),"展开 / 收起"])
+				ui.label(title,x+9,y+5,15,ui.GREEN,w-14)
 				if key and calc_page!=2:
 					for j in calc_resources.size():
 						var r = calc_resources[j]
-						label(RES_NAMES[r],x+indent+j*width,y+5,15,RES_COLORS[r],width-12,2)
+						ui.label(ui.RES_NAMES[r],x+indent+j*width,y+5,15,ui.RES_COLORS[r],width-12,2)
 			"expression","intermediate","deduction":
 				for j in calc_resources.size():
 					draw_equation(row,calc_resources[j],Rect2(x+j*column,y,column,ROW))
@@ -321,7 +321,7 @@ func draw_calc_rows(rows,x,w,h):
 				if row[0]=="symbol":
 					symbol = row[1]
 					title = ("− " if calc_open.get(symbol,false) else "+ ")+symbol+"  "+SYMBOLS[symbol].get_slice(" · ",0)
-					actions.append([Rect2(x,y,indent,ROW),toggle_row.bind(symbol),SYMBOLS[symbol]])
+					ui.actions.append([Rect2(x,y,indent,ROW),toggle_row.bind(symbol),SYMBOLS[symbol]])
 				elif row[0]=="source":
 					title = "     "+("× " if row[1]=="I" else "")+row[2]
 				elif row[0]=="rates":
@@ -332,7 +332,7 @@ func draw_calc_rows(rows,x,w,h):
 					title = "预计单次收益"
 				elif row[0]=="equipped_gain":
 					title = "装备后收益变化"
-				label(title,x+7,y+6,14,GREEN if symbol and symbol==calc_focus else DIM,indent-8)
+				ui.label(title,x+7,y+6,14,ui.GREEN if symbol and symbol==calc_focus else ui.DIM,indent-8)
 				for j in calc_resources.size():
 					var r = calc_resources[j]
 					var rect = Rect2(x+indent+j*width,y,width-10,ROW)
@@ -359,39 +359,39 @@ func draw_calc_rows(rows,x,w,h):
 								calc_cache[key] = model.evaluate(trial,r,calc_options).gain-calc_results[r].gain
 							value = calc_cache[key]
 					if value==null:
-						label("—",rect.position.x,y+5,14,DIM,rect.size.x,2)
+						ui.label("—",rect.position.x,y+5,14,ui.DIM,rect.size.x,2)
 					elif field in ["eligible","thought"]:
-						label(calc_fmt(value*100)+"%",rect.position.x,y+5,14,RES_COLORS[r],rect.size.x,2)
-						hint(rect,calc_exact(value))
+						ui.label(calc_fmt(value*100)+"%",rect.position.x,y+5,14,ui.RES_COLORS[r],rect.size.x,2)
+						ui.hint(rect,calc_exact(value))
 					else:
-						calc_value(value,rect,RES_COLORS[r],str(r)+field,symbol,r)
-			"text": label(row[1],x+9,y+6,14,TEXT,w-15)
+						calc_value(value,rect,ui.RES_COLORS[r],str(r)+field,symbol,r)
+			"text": ui.label(row[1],x+9,y+6,14,ui.TEXT,w-15)
 			"learn_status":
 				var on = calc_parameters()["装备自迭代"]
-				label("自迭代 Lv.%d   ·   %s" % [calc_parameters()["自迭代"],"已装备" if on else "未装备"],x+9,y+5,14,AQUA)
-				button(Rect2(x+w-142,y+1,138,29),"模拟装备",try_learning,false,not on)
+				ui.label("自迭代 Lv.%d   ·   %s" % [calc_parameters()["自迭代"],"已装备" if on else "未装备"],x+9,y+5,14,ui.AQUA)
+				ui.button(Rect2(x+w-142,y+1,138,29),"模拟装备",try_learning,false,not on)
 			"forecast":
-				button(Rect2(x+5,y+1,128,29),str(row[2])+" 秒后",range_prompt.bind("预测秒数"))
-				label("累计 "+calc_fmt(row[1].learning)+"    Bug "+str(row[1].bugs),x+146,y+6,14,AMBER,w-148)
+				ui.button(Rect2(x+5,y+1,128,29),str(row[2])+" 秒后",range_prompt.bind("预测秒数"))
+				ui.label("累计 "+calc_fmt(row[1].learning)+"    Bug "+str(row[1].bugs),x+146,y+6,14,ui.AMBER,w-148)
 			"comparison": draw_comparison(row[1],x,y,w)
 	if calc_limit:
 		var rail = h-TOP-34
 		var length = rail*count/rows.size()
-		fill(Rect2(x+w+4,TOP+calc_scroll*(rail-length)/calc_limit,3,length),EDGE)
+		ui.fill(Rect2(x+w+4,TOP+calc_scroll*(rail-length)/calc_limit,3,length),ui.EDGE)
 	var note_text = "滚轮浏览  %d / %d" % [mini(calc_scroll+count,rows.size()),rows.size()]
-	label(note_text,x,h-27,13,DIM,w,2)
+	ui.label(note_text,x,h-27,13,ui.DIM,w,2)
 
 func draw_comparison(values,x,y,w):
 	var column = (w-100)/6
-	label(values[0],x+5,y+6,13,TEXT,96)
+	ui.label(values[0],x+5,y+6,13,ui.TEXT,96)
 	for j in 6:
 		var value = values[j+1]
 		var rect = Rect2(x+100+j*column,y,column-4,ROW)
 		if value is String:
-			label(value,rect.position.x,y+6,13,DIM,rect.size.x,2)
-			hint(rect,value)
+			ui.label(value,rect.position.x,y+6,13,ui.DIM,rect.size.x,2)
+			ui.hint(rect,value)
 		else:
-			calc_value(value,rect,GREEN if value>0 else (RED if value<0 else DIM))
+			calc_value(value,rect,ui.GREEN if value>0 else (ui.RED if value<0 else ui.DIM))
 
 func calc_value(value,rect,tint,token="",symbol="",r=0):
 	var text = calc_fmt(value)
@@ -399,24 +399,24 @@ func calc_value(value,rect,tint,token="",symbol="",r=0):
 	var change = calc_changes.get(token)
 	var value_width = rect.size.x
 	if change and change[1]>Time.get_ticks_msec():
-		tint = GREEN if change[0]>0 else RED
-		fill(rect,Color(tint,0.08))
+		tint = ui.GREEN if change[0]>0 else ui.RED
+		ui.fill(rect,Color(tint,0.08))
 		var diff = ("+" if change[0]>0 else "")+calc_fmt(change[0])
-		if rect.size.x>160 and mono.get_string_size(text,0,-1,15).x<rect.size.x*0.6:
-			label(diff,rect.position.x+2,rect.position.y+7,12,tint,rect.size.x*0.4)
+		if rect.size.x>160 and ui.mono.get_string_size(text,0,-1,15).x<rect.size.x*0.6:
+			ui.label(diff,rect.position.x+2,rect.position.y+7,12,tint,rect.size.x*0.4)
 			value_width *= 0.6
 		exact += "   Δ "+diff
 	if symbol and calc_focus==symbol:
-		fill(rect,Color(GREEN,0.12))
+		ui.fill(rect,Color(ui.GREEN,0.12))
 	var font_size = clampi(floori(value_width/(maxi(1,text.length())*0.58)),11,15)
-	label(text,rect.position.x,rect.get_center().y-10,font_size,tint,rect.size.x,2,mono)
+	ui.label(text,rect.position.x,rect.get_center().y-10,font_size,tint,rect.size.x,2,ui.mono)
 	var hit = {"rect":rect,"copy":calc_exact(value)}
 	if symbol:
 		exact = SYMBOLS[symbol]+"   "+exact
 		hit["symbol"] = symbol
 		hit["r"] = r
 	calc_hits.append(hit)
-	hint(rect,exact)
+	ui.hint(rect,exact)
 
 func draw_equation(row,r,rect):
 	var a = calc_results[r]
@@ -440,7 +440,7 @@ func draw_equation(row,r,rect):
 		if substitute and part==" + Δ":
 			text = " + "
 		var f = 12 if power else 16
-		var width = face.get_string_size(text,0,-1,f).x
+		var width = ui.face.get_string_size(text,0,-1,f).x
 		pieces.append([text,symbol,power,width,f])
 		extent += width
 		full += ("^" if power else "")+text
@@ -449,26 +449,26 @@ func draw_equation(row,r,rect):
 		full += "   本次无该资源"
 	var origin = rect.get_center()-Vector2(extent*ratio/2,0)
 	calc_hits.append({"rect":rect,"copy":full})
-	hint(rect,full+"    右键复制")
-	var offset = frame(CALCULATOR).position+Vector2(0,HEADER)
-	draw_set_transform(offset+origin,0,Vector2.ONE*ratio)
+	ui.hint(rect,full+"    右键复制")
+	var offset = ui.frame(title).position+Vector2(0,ui.HEADER)
+	ui.draw_set_transform(offset+origin,0,Vector2.ONE*ratio)
 	var pos = 0.0
 	for part in pieces:
 		var symbol = part[1]
-		var tint = TEXT if a.eligible else DIM
+		var tint = ui.TEXT if a.eligible else ui.DIM
 		if symbol:
 			var hit = Rect2(origin.x+pos*ratio,rect.position.y,maxf(5,part[3]*ratio),ROW)
 			var change = calc_changes.get(str(r)+symbol)
-			tint = RES_COLORS[r]
+			tint = ui.RES_COLORS[r]
 			if change and change[1]>Time.get_ticks_msec():
-				tint = GREEN if change[0]>0 else RED
+				tint = ui.GREEN if change[0]>0 else ui.RED
 			if symbol==calc_focus:
-				fill(Rect2(pos,-13,part[3],26),Color(GREEN,0.25))
-			hint(hit,SYMBOLS[symbol]+"   "+calc_exact(a[symbol]))
+				ui.fill(Rect2(pos,-13,part[3],26),Color(ui.GREEN,0.25))
+			ui.hint(hit,SYMBOLS[symbol]+"   "+calc_exact(a[symbol]))
 			calc_hits.append({"rect":hit,"symbol":symbol,"r":r,"copy":calc_exact(a[symbol])})
-		label(part[0],pos,-17 if part[2] else -10,part[4],tint)
+		ui.label(part[0],pos,-17 if part[2] else -10,part[4],tint)
 		pos += part[3]
-	draw_set_transform(offset)
+	ui.draw_set_transform(offset)
 
 func range_prompt(key):
 	ask_number(key,calc_range[key],func(value):
@@ -476,7 +476,7 @@ func range_prompt(key):
 		if key=="步长":
 			v = maxf(0.000001,v)
 		if (key=="起点" and v>=calc_range["终点"]) or (key=="终点" and v<=calc_range["起点"]):
-			notify_user("终点须大于起点")
+			ui.notify_user("终点须大于起点")
 			return
 		calc_range[key] = v
 		calc_cache.clear()
@@ -507,16 +507,16 @@ func curve_controls(h):
 	var choices = [model.axis_names[calc_axis],model.axis_names.get(calc_axis_b,"关闭对比"),Model.METRICS[calc_metric]]
 	var callbacks = [choose_axis.bind(false),choose_axis.bind(true),choose_metric]
 	for i in 3:
-		label(titles[i],14,y+2,14,DIM)
-		button(Rect2(14,y+24,w,31),choices[i]+" ▾",callbacks[i])
+		ui.label(titles[i],14,y+2,14,ui.DIM)
+		ui.button(Rect2(14,y+24,w,31),choices[i]+" ▾",callbacks[i])
 		y += 63
 	for key in calc_range:
-		label(key,14,y+5,14,DIM)
-		button(Rect2(94,y,w-80,30),str(calc_range[key]),range_prompt.bind(key))
+		ui.label(key,14,y+5,14,ui.DIM)
+		ui.button(Rect2(94,y,w-80,30),str(calc_range[key]),range_prompt.bind(key))
 		y += 36
-	button(Rect2(14,y+3,w,31),"纵轴 · 对称对数" if calc_log else "纵轴 · 线性",func(): calc_log=not calc_log)
+	ui.button(Rect2(14,y+3,w,31),"纵轴 · 对称对数" if calc_log else "纵轴 · 线性",func(): calc_log=not calc_log)
 	if h>y+100:
-		info("时间预测固定成图速度，仅推进自迭代与对应 Bug。累计收益按采样区间估算。",14,y+47,w,4)
+		ui.info("时间预测固定成图速度，仅推进自迭代与对应 Bug。累计收益按采样区间估算。",14,y+47,w,4)
 
 func transformed(v):
 	if calc_log:
@@ -530,7 +530,7 @@ func draw_curves(area):
 	var start = calc_range["起点"]
 	var end = calc_range["终点"]
 	var series = []
-	var colors = [GREEN,AQUA,AMBER,Color("c7a6ff")]
+	var colors = [ui.GREEN,ui.AQUA,ui.AMBER,Color("c7a6ff")]
 	var axes = [calc_axis]
 	if calc_axis_b:
 		axes.append(calc_axis_b)
@@ -545,15 +545,15 @@ func draw_curves(area):
 				minimum = minf(minimum,v)
 				maximum = maxf(maximum,v)
 			var tint = colors[r+2*axes.find(axis)]
-			var title = RES_NAMES[r]+" · "+model.axis_names[axis]
+			var title = ui.RES_NAMES[r]+" · "+model.axis_names[axis]
 			if not samples:
 				title += "（起始收益为零）"
 			var index = series.size()
-			label(title,area.position.x+index%2*area.size.x/2,area.position.y+floori(index/2.0)*26,14,tint,area.size.x/2-4)
+			ui.label(title,area.position.x+index%2*area.size.x/2,area.position.y+floori(index/2.0)*26,14,tint,area.size.x/2-4)
 			series.append([samples,tint])
 	if maximum<=minimum:
 		maximum = minimum+1
-	fill(graph,INK,EDGE)
+	ui.fill(graph,ui.INK,ui.EDGE)
 	for i in 5:
 		var fraction = i/4.0
 		var x = graph.position.x+graph.size.x*fraction
@@ -561,14 +561,14 @@ func draw_curves(area):
 		var v = lerpf(minimum,maximum,fraction)
 		if calc_log:
 			v = signf(v)*(pow(10,absf(v))-1)
-		draw_line(Vector2(graph.position.x,y),Vector2(graph.end.x,y),EDGE)
-		label(number(v),area.position.x,y-9,12,DIM,79,2)
-		label(number(lerpf(start,end,fraction)),x-40,graph.end.y+7,12,DIM,80,1)
+		ui.draw_line(Vector2(graph.position.x,y),Vector2(graph.end.x,y),ui.EDGE)
+		ui.label(ui.number(v),area.position.x,y-9,12,ui.DIM,79,2)
+		ui.label(ui.number(lerpf(start,end,fraction)),x-40,graph.end.y+7,12,ui.DIM,80,1)
 	var readout = []
-	var under = graph.has_point(hover)
-	var fraction = clampf((hover.x-graph.position.x)/graph.size.x,0,1)
+	var under = graph.has_point(ui.hover)
+	var fraction = clampf((ui.hover.x-graph.position.x)/graph.size.x,0,1)
 	if under:
-		draw_line(Vector2(hover.x,graph.position.y),Vector2(hover.x,graph.end.y),DIM)
+		ui.draw_line(Vector2(ui.hover.x,graph.position.y),Vector2(ui.hover.x,graph.end.y),ui.DIM)
 	for line in series:
 		var points = PackedVector2Array()
 		var nearest = INF
@@ -581,15 +581,15 @@ func draw_curves(area):
 				nearest = absf(fraction-t)
 			points.append(Vector2(graph.position.x+t*graph.size.x,graph.end.y-height*graph.size.y))
 		if points.size()>1:
-			draw_polyline(points,line[1],2,true)
+			ui.draw_polyline(points,line[1],2,true)
 			if under:
-				draw_circle(points[index],4,line[1])
+				ui.draw_circle(points[index],4,line[1])
 				readout.append(calc_fmt(line[0][index][0])+" → "+calc_fmt(line[0][index][1]))
 	if under:
 		for i in readout.size():
-			label(readout[i],area.position.x+i%2*area.size.x/2,graph.end.y+30+floori(i/2.0)*21,13,series[i][1],area.size.x/2-4)
+			ui.label(readout[i],area.position.x+i%2*area.size.x/2,graph.end.y+30+floori(i/2.0)*21,13,series[i][1],area.size.x/2-4)
 	else:
 		var caption = "悬停查看采样值 · 最多 501 个采样点"
 		if calc_metric==6 and calc_axis not in Model.AXES:
 			caption = "累计收益按 "+str(calc_range["预测秒数"])+" 秒估算"
-		label(caption,area.position.x,graph.end.y+38,13,DIM,area.size.x)
+		ui.label(caption,area.position.x,graph.end.y+38,13,ui.DIM,area.size.x)

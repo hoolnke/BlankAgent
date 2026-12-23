@@ -1,6 +1,6 @@
-extends "res://ui/surface.gd"
+extends "res://desktop/application.gd"
 
-const Game = preload("res://core/game.gd")
+const Data = preload("res://core/slot_data.gd")
 const Stats = preload("res://core/statistics.gd")
 const SPANS = [10,30,60,300,3600]
 const PAGES = ["实时监测","来源分析","历史统计"]
@@ -8,7 +8,6 @@ const LAYOUTS = ["分栏","列表","卡片"]
 const SCALES = ["线性","对称对数","相对变化"]
 const PLOTS = ["单项","叠加","分图"]
 
-var game = Game.new()
 var analysis = {}
 var display_options = {"layout":0, "plot":0, "axis":0, "interval":5, "clock":0,
 	"span":60.0, "stock":false, "pinned":false, "formula":false}
@@ -21,8 +20,102 @@ var chart = []
 var resource_slots = {}
 var moving_resource = -1
 var drag_offset = Vector2.ZERO
-var analyzer_origin = Vector2.ZERO
-var simulation_paused = false
+
+func setup():
+	id = "core.analyzer"
+	title = "资源分析器"
+	minimum = Vector2(730,605)
+	rect = Rect2(240,90,1200,800)
+	pinnable = true
+
+func configure(cfg):
+	restore_display(cfg.get_value("analysis","display",{}))
+	pinned = display_options.pinned
+
+func prepare(candidate):
+	candidate.stats.clock = display_options.clock
+	candidate.stats.period = display_options.interval
+
+func validate(saved,candidate):
+	var analysis = saved.get("analysis",{})
+	if not restore_analysis(analysis,candidate.content.columns):
+		return false
+	for key in ["closed","folded"]:
+		if not analysis.get(key,[]) is Array:
+			return false
+		for value in analysis.get(key,[]):
+			if not value is String:
+				return false
+	return true
+
+func restore(saved,cfg):
+	reset_analysis()
+	analysis.merge(saved.get("analysis",{}),true)
+	var window = ui.windows[title]
+	var global_rect = cfg.get_value("analysis","rect",window.r)
+	if global_rect is Rect2 and global_rect.is_finite():
+		window.r = global_rect
+	if saved.get("version") == 1:
+		ui.icons[title] = ui.first_free_icon(title)
+
+func save(state):
+	state["analysis"] = analysis
+
+func save_config(cfg):
+	display_options.pinned = pinned
+	cfg.set_value("analysis","display",display_options)
+	cfg.set_value("analysis","rect",ui.windows[title].r)
+
+func reset(state):
+	var preferences = state.get("analysis",{}).duplicate(true)
+	preferences.merge({"current":0,"chosen":[0],"order":[],"closed":[]},true)
+	state["analysis"] = preferences
+
+func open_calculator(resource):
+	var calculator = ui.registry.find("core.calculator")
+	if calculator:
+		calculator.open_calculator(resource)
+
+func input(event,local):
+	if event.button_index not in [4,5]:
+		return false
+	var step = 1 if event.button_index==4 else -1
+	if plot_rect.has_point(local):
+		option("span",clampf(display_options.span*pow(0.8,step),1,86400))
+	elif source_area.has_point(local):
+		source_scroll = clampi(source_scroll-step,0,source_limit)
+	return true
+
+func release(pos):
+	move_resource(pos-ui.frame(title).position-Vector2(0,ui.HEADER))
+
+func cancel_input():
+	moving_resource = -1
+
+func close():
+	cancel_input()
+
+static func restore_analysis(analysis,columns):
+	var previous = analysis.get("resource_ids",preload("res://core/content.gd").LEGACY)
+	if not previous is Array or previous.is_empty():
+		return false
+	var current = analysis.get("current",0)
+	if current not in range(previous.size()) or analysis.get("page",0) not in [0,1,2]:
+		return false
+	analysis.current = maxi(0,columns.find(previous[current]))
+	for key in ["chosen","pins","order"]:
+		if not Data.subset(analysis.get(key,[]),range(previous.size())):
+			return false
+		var restored = []
+		for old in analysis.get(key,[]):
+			var index = columns.find(previous[old])
+			if index>=0 and not restored.has(index):
+				restored.append(index)
+		analysis[key] = restored
+	if analysis.chosen.is_empty():
+		analysis.chosen.append(analysis.current)
+	analysis.resource_ids = columns.duplicate()
+	return true
 
 func restore_display(saved):
 	if not saved is Dictionary:
@@ -45,16 +138,6 @@ func reset_analysis():
 	chart_key.clear()
 	source_scroll = 0
 	moving_resource = -1
-
-func rate_text(r):
-	var value = game.stats.rate(r)
-	return ("+" if value > 0 else "")+number(value)+"/s"
-
-func rate_hint(r):
-	var stats = game.stats
-	var made = stats.rate(r,stats.earned_column)
-	var lost = stats.rate(r,stats.lost_column)
-	return "原产 "+number(made+lost)+"   损失 "+number(lost)+"   实得 "+number(made)+"   消耗 "+number(stats.rate(r,stats.spent_column))+"   净增 "+rate_text(r)
 
 func option(key, value):
 	display_options[key] = value
@@ -82,7 +165,7 @@ func pick_resource(r):
 	if not analysis.chosen.has(r):
 		analysis.chosen.append(r)
 	moving_resource = r
-	drag_offset = hover-analyzer_origin-resource_slots[r].position
+	drag_offset = ui.hover-ui.frame(title).position-Vector2(0,ui.HEADER)-resource_slots[r].position
 
 func move_resource(local):
 	if moving_resource < 0:
@@ -102,7 +185,7 @@ func choose_series(r):
 		return
 	flip(analysis.chosen,r)
 
-func analyzer_view(w,h):
+func draw(w,h):
 	var stats = game.stats
 	var opt = display_options
 	var wide = w >= 945
@@ -118,13 +201,13 @@ func analyzer_view(w,h):
 		if not analysis.order.has(r):
 			analysis.order.append(r)
 	for i in 3:
-		button(Rect2(18+i*102,14,98,34),PAGES[i],set_page.bind(i),page==i)
-	button(Rect2(w-314,14,94,34),["游戏时间","现实时间"][opt.clock],option.bind("clock",1-opt.clock))
-	button(Rect2(w-214,14,96,34),str(opt.interval)+" 秒均值",cycle.bind("interval",Stats.PERIODS))
-	button(Rect2(w-112,14,94,34),LAYOUTS[layout]+"  ▾",cycle.bind("layout",[0,1,2]))
-	draw_line(Vector2(0,60),Vector2(w,60),EDGE)
+		ui.button(Rect2(18+i*102,14,98,34),PAGES[i],set_page.bind(i),page==i)
+	ui.button(Rect2(w-314,14,94,34),["游戏时间","现实时间"][opt.clock],option.bind("clock",1-opt.clock))
+	ui.button(Rect2(w-214,14,96,34),str(opt.interval)+" 秒均值",cycle.bind("interval",Stats.PERIODS))
+	ui.button(Rect2(w-112,14,94,34),LAYOUTS[layout]+"  ▾",cycle.bind("layout",[0,1,2]))
+	ui.draw_line(Vector2(0,60),Vector2(w,60),ui.EDGE)
 	if stats.seen.is_empty():
-		label("等待首次获得资源",0,h/2,17,DIM,w,1)
+		ui.label("等待首次获得资源",0,h/2,17,ui.DIM,w,1)
 		return
 	if not stats.seen.has(analysis.current):
 		analysis.current = stats.seen[0]
@@ -134,7 +217,7 @@ func analyzer_view(w,h):
 			order.append(r)
 	if layout == 0:
 		left = panel_w+34
-		draw_line(Vector2(panel_w+16,60),Vector2(panel_w+16,h),EDGE)
+		ui.draw_line(Vector2(panel_w+16,60),Vector2(panel_w+16,h),ui.EDGE)
 		var y = top
 		for group in ["收藏","基础资源","异常"]:
 			var ids = []
@@ -145,8 +228,8 @@ func analyzer_view(w,h):
 			if ids.is_empty():
 				continue
 			var closed = analysis.closed.has(group)
-			label(("＋  " if closed else "−  ")+group,20,y,14,DIM)
-			actions.append([Rect2(16,y,panel_w-6,26),flip.bind(analysis.closed,group),""])
+			ui.label(("＋  " if closed else "−  ")+group,20,y,14,ui.DIM)
+			ui.actions.append([Rect2(16,y,panel_w-6,26),flip.bind(analysis.closed,group),""])
 			y+=28
 			if not closed:
 				for r in ids:
@@ -168,30 +251,30 @@ func analyzer_view(w,h):
 		2: summary(content)
 	if moving_resource >= 0 and resource_slots.has(moving_resource):
 		var rect = resource_slots[moving_resource]
-		var pos = hover-drag_offset
+		var pos = ui.hover-drag_offset
 		if rect.position.distance_to(pos)>5:
 			var outline = Rect2(pos,rect.size).intersection(Rect2(0,0,w,h))
 			if outline.has_area():
-				draw_rect(outline,GREEN,false,1)
+				ui.draw_rect(outline,ui.GREEN,false,1)
 
 func resource_tile(rect,r,card):
 	var pos = rect.position
-	var c = RES_COLORS[r]
+	var c = ui.RES_COLORS[r]
 	var selected = r==analysis.current
-	fill(rect,Color("153528") if selected else INK,c if selected else EDGE)
+	ui.fill(rect,Color("153528") if selected else ui.INK,c if selected else ui.EDGE)
 	resource_slots[r] = rect
-	actions.append([rect,pick_resource.bind(r),"拖动排序"])
-	resource_shape(r,pos+Vector2(19,16),6,-0.7)
-	label(RES_NAMES[r],pos.x+34,pos.y+5,15,c)
-	var amount = number(game.stats.latest[Stats.STOCK+r])
+	ui.actions.append([rect,pick_resource.bind(r),"拖动排序"])
+	ui.resource_shape(r,pos+Vector2(19,16),6,-0.7)
+	ui.label(ui.RES_NAMES[r],pos.x+34,pos.y+5,15,c)
+	var amount = ui.number(game.stats.latest[Stats.STOCK+r])
 	if card:
-		label(amount,pos.x+12,pos.y+34,19,TEXT,rect.size.x-92,0,mono)
-		label(rate_text(r),rect.end.x-94,pos.y+37,14,c,84,2,mono)
+		ui.label(amount,pos.x+12,pos.y+34,19,ui.TEXT,rect.size.x-92,0,ui.mono)
+		ui.label(ui.rate_text(r),rect.end.x-94,pos.y+37,14,c,84,2,ui.mono)
 	else:
-		label(amount,pos.x+rect.size.x*0.26,pos.y+4,16,TEXT,-1,0,mono)
-		label(rate_text(r),pos.x+rect.size.x*0.52,pos.y+4,16,c,-1,0,mono)
-	button(Rect2(rect.end.x-61,pos.y+3,26,24),"✓" if analysis.chosen.has(r) else " ",choose_series.bind(r),analysis.chosen.has(r),true,"参与多资源对比")
-	button(Rect2(rect.end.x-31,pos.y+3,26,24),"★" if analysis.pins.has(r) else "☆",flip.bind(analysis.pins,r),false,true,"收藏置顶")
+		ui.label(amount,pos.x+rect.size.x*0.26,pos.y+4,16,ui.TEXT,-1,0,ui.mono)
+		ui.label(ui.rate_text(r),pos.x+rect.size.x*0.52,pos.y+4,16,c,-1,0,ui.mono)
+	ui.button(Rect2(rect.end.x-61,pos.y+3,26,24),"✓" if analysis.chosen.has(r) else " ",choose_series.bind(r),analysis.chosen.has(r),true,"参与多资源对比")
+	ui.button(Rect2(rect.end.x-31,pos.y+3,26,24),"★" if analysis.pins.has(r) else "☆",flip.bind(analysis.pins,r),false,true,"收藏置顶")
 
 func monitor(rect,wide):
 	var r = analysis.current
@@ -200,14 +283,14 @@ func monitor(rect,wide):
 	var y = rect.position.y
 	var w = rect.size.x
 	var right = rect.end.x
-	var c = RES_COLORS[r]
+	var c = ui.RES_COLORS[r]
 	var stats = game.stats
 	var short = rect.size.y<480
-	resource_shape(r,Vector2(x+12,y+17),8,-0.65)
-	label(RES_NAMES[r],x+30,y+3,20,c)
-	label(number(stats.latest[Stats.STOCK+r]),x+91,y,25,TEXT,w-210,0,mono)
-	label(rate_text(r),right-156,y+3,21,c,154,2,mono)
-	hint(Rect2(x,y,w,36),rate_hint(r))
+	ui.resource_shape(r,Vector2(x+12,y+17),8,-0.65)
+	ui.label(ui.RES_NAMES[r],x+30,y+3,20,c)
+	ui.label(ui.number(stats.latest[Stats.STOCK+r]),x+91,y,25,ui.TEXT,w-210,0,ui.mono)
+	ui.label(ui.rate_text(r),right-156,y+3,21,c,154,2,ui.mono)
+	ui.hint(Rect2(x,y,w,36),ui.rate_hint(r))
 	y+=46
 	if not short:
 		var tags = ["原产/s","Bug 损失/s","实得/s","消耗/s"]
@@ -217,17 +300,17 @@ func monitor(rect,wide):
 		for j in 4:
 			var width = w/4
 			var pos = x+j*width
-			label(tags[j],pos,y,13,DIM,width-5)
-			label(number(rates[j]),pos,y+19,17,RED if j==1 and lost>0 else TEXT,width-5,0,mono)
+			ui.label(tags[j],pos,y,13,ui.DIM,width-5)
+			ui.label(ui.number(rates[j]),pos,y+19,17,ui.RED if j==1 and lost>0 else ui.TEXT,width-5,0,ui.mono)
 		y+=54
-	button(Rect2(x,y,86,30),"持有总量" if opt.stock else "净增长/s",option.bind("stock",not opt.stock),true)
-	button(Rect2(x+91,y,62,30),PLOTS[opt.plot],cycle.bind("plot",[0,1,2]))
-	button(Rect2(x+158,y,89,30),SCALES[opt.axis],cycle.bind("axis",[0,1,2]))
+	ui.button(Rect2(x,y,86,30),"持有总量" if opt.stock else "净增长/s",option.bind("stock",not opt.stock),true)
+	ui.button(Rect2(x+91,y,62,30),PLOTS[opt.plot],cycle.bind("plot",[0,1,2]))
+	ui.button(Rect2(x+158,y,89,30),SCALES[opt.axis],cycle.bind("axis",[0,1,2]))
 	if wide and w>560:
 		for j in SPANS.size():
-			button(Rect2(right-260+j*52,y,48,30),["10s","30s","1m","5m","1h"][j],option.bind("span",float(SPANS[j])),opt.span==SPANS[j])
+			ui.button(Rect2(right-260+j*52,y,48,30),["10s","30s","1m","5m","1h"][j],option.bind("span",float(SPANS[j])),opt.span==SPANS[j])
 	else:
-		button(Rect2(right-94,y,94,30),duration(opt.span),cycle.bind("span",SPANS))
+		ui.button(Rect2(right-94,y,94,30),duration(opt.span),cycle.bind("span",SPANS))
 	y+=42
 	var detail = 42
 	if r<2:
@@ -238,25 +321,25 @@ func monitor(rect,wide):
 	if r>2:
 		return
 	if r==2:
-		label("每个 Bug 对每种资源的单次产量扣减 1，最低为 0",x,y+6,14,DIM,w)
+		ui.label("每个 Bug 对每种资源的单次产量扣减 1，最低为 0",x,y+6,14,ui.DIM,w)
 		return
 	var a = game.attributes(r,game.required())
-	var details = "熟练度 %s    额外规模 %s    增幅 ×%s    迭代 %s" % [number(a.mastery),number(a.extra),number(a.amp),number(a.iterations)]
-	label(details,x,y+6,14,DIM,w-181)
-	button(Rect2(right-176,y,80,30),"计算器",Callable(self,"open_calculator").bind(r),false,true,"查看完整公式与来源")
-	button(Rect2(right-90,y,90,30),"收起公式" if opt.formula else "展开公式",option.bind("formula",not opt.formula))
+	var details = "熟练度 %s    额外规模 %s    增幅 ×%s    迭代 %s" % [ui.number(a.mastery),ui.number(a.extra),ui.number(a.amp),ui.number(a.iterations)]
+	ui.label(details,x,y+6,14,ui.DIM,w-181)
+	ui.button(Rect2(right-176,y,80,30),"计算器",open_calculator.bind(r),false,ui.registry.by_id.has("core.calculator"),"查看完整公式与来源")
+	ui.button(Rect2(right-90,y,90,30),"收起公式" if opt.formula else "展开公式",option.bind("formula",not opt.formula))
 	if opt.formula:
-		var scale_text = "(%s + %s^%.4f)" % [game.required(),number(a.extra),a.exponent] if r==0 else "(1 + %s)^%.4f" % [number(a.extra),a.exponent]
-		label("单次原产 = √%s × %s × %s × %s²" % [number(a.mastery),scale_text,number(a.amp),number(a.iterations)],x,y+36,14,TEXT,w)
+		var scale_text = "(%s + %s^%.4f)" % [game.required(),ui.number(a.extra),a.exponent] if r==0 else "(1 + %s)^%.4f" % [ui.number(a.extra),a.exponent]
+		ui.label("单次原产 = √%s × %s × %s × %s²" % [ui.number(a.mastery),scale_text,ui.number(a.amp),ui.number(a.iterations)],x,y+36,14,ui.TEXT,w)
 		var loss = 0 if game.skip_loss else game.balance("core.bug")
-		label("扣减后 = max(0, %s − %s) = %s" % [number(a.gross),loss,number(maxf(0,a.gross-loss))],x,y+60,14,c,w)
+		ui.label("扣减后 = max(0, %s − %s) = %s" % [ui.number(a.gross),loss,ui.number(maxf(0,a.gross-loss))],x,y+60,14,c,w)
 
 func duration(seconds):
 	if seconds < 60:
-		return number(seconds)+" 秒"
+		return ui.number(seconds)+" 秒"
 	if seconds < 3600:
-		return number(seconds/60)+" 分"
-	return number(seconds/3600)+" 小时"
+		return ui.number(seconds/60)+" 分"
+	return ui.number(seconds/3600)+" 小时"
 
 func axis_value(value,initial):
 	match display_options.axis:
@@ -266,9 +349,9 @@ func axis_value(value,initial):
 
 func tick_text(value):
 	match display_options.axis:
-		1: return number(signf(value)*(exp(absf(value))-1))
-		2: return number(value)+"%"
-	return number(value)
+		1: return ui.number(signf(value)*(exp(absf(value))-1))
+		2: return ui.number(value)+"%"
+	return ui.number(value)
 
 func plot_area(rect):
 	var stats = game.stats
@@ -279,27 +362,27 @@ func plot_area(rect):
 		chart = stats.chart_rows(opt.span,rect.size.x,opt.stock)
 	var series = [analysis.current] if opt.plot==0 else analysis.chosen
 	var rows = series.size() if opt.plot==2 else 1
-	fill(rect,INK,EDGE)
+	ui.fill(rect,ui.INK,ui.EDGE)
 	var unit = "持有量" if opt.stock else "净增长 / 秒"
-	label(unit+"   ·   "+duration(opt.span),rect.position.x+12,rect.position.y+6,13,DIM)
+	ui.label(unit+"   ·   "+duration(opt.span),rect.position.x+12,rect.position.y+6,13,ui.DIM)
 	for j in series.size():
 		var r = series[j]
-		label("● "+RES_NAMES[r],rect.end.x-64*(series.size()-j),rect.position.y+6,13,RES_COLORS[r])
+		ui.label("● "+ui.RES_NAMES[r],rect.end.x-64*(series.size()-j),rect.position.y+6,13,ui.RES_COLORS[r])
 	var height = (rect.size.y-54)/rows
 	for j in rows:
 		var box = Rect2(rect.position+Vector2(82,36+j*height),Vector2(rect.size.x-98,height-9))
 		plot_lines(box,[series[j]] if rows>1 else series)
-	label("−"+duration(opt.span),rect.position.x+82,rect.end.y-23,12,DIM)
-	label("−"+duration(opt.span/2),rect.get_center().x-14,rect.end.y-23,12,DIM,94,1)
-	label("现在",rect.end.x-46,rect.end.y-23,12,DIM)
-	if rect.has_point(hover) and not chart.is_empty():
-		var t = stats.clocks[stats.clock] - opt.span*clampf((rect.end.x-16-hover.x)/(rect.size.x-98),0,1)
+	ui.label("−"+duration(opt.span),rect.position.x+82,rect.end.y-23,12,ui.DIM)
+	ui.label("−"+duration(opt.span/2),rect.get_center().x-14,rect.end.y-23,12,ui.DIM,94,1)
+	ui.label("现在",rect.end.x-46,rect.end.y-23,12,ui.DIM)
+	if rect.has_point(ui.hover) and not chart.is_empty():
+		var t = stats.clocks[stats.clock] - opt.span*clampf((rect.end.x-16-ui.hover.x)/(rect.size.x-98),0,1)
 		var row = stats.baseline(chart,t,0)
 		var ago = stats.clocks[stats.clock]-row[0]
 		var msg = duration(ago)+"前"
 		for r in series:
-			msg+="    "+RES_NAMES[r]+" "+number(row[r+1])+("" if opt.stock else "/s")
-		hint(rect,msg)
+			msg+="    "+ui.RES_NAMES[r]+" "+ui.number(row[r+1])+("" if opt.stock else "/s")
+		ui.hint(rect,msg)
 
 func plot_lines(box,series):
 	var opt = display_options
@@ -323,11 +406,11 @@ func plot_lines(box,series):
 	for i in ticks+1:
 		var ratio = float(i)/ticks
 		var y = box.position.y + box.size.y*ratio
-		draw_line(Vector2(box.position.x,y),Vector2(box.end.x,y),Color("1a392c"))
-		label(tick_text(lerpf(top,bottom,ratio)),box.position.x-79,y-8,12,DIM,71,2,mono)
+		ui.draw_line(Vector2(box.position.x,y),Vector2(box.end.x,y),Color("1a392c"))
+		ui.label(tick_text(lerpf(top,bottom,ratio)),box.position.x-79,y-8,12,ui.DIM,71,2,ui.mono)
 	for j in range(1,4):
 		var x = box.position.x+box.size.x*j/4
-		draw_line(Vector2(x,box.position.y),Vector2(x,box.end.y),Color("11271f"))
+		ui.draw_line(Vector2(x,box.position.y),Vector2(x,box.end.y),Color("11271f"))
 	for r in series:
 		var line = PackedVector2Array()
 		for row in chart:
@@ -335,9 +418,9 @@ func plot_lines(box,series):
 			var v = axis_value(row[r+1],origins[r])
 			line.append(box.end-Vector2(box.size.x*clampf(age/opt.span,0,1),box.size.y*(v-bottom)/(top-bottom)))
 		if line.size()>1:
-			draw_polyline(line,RES_COLORS[r],2.0,true)
+			ui.draw_polyline(line,ui.RES_COLORS[r],2.0,true)
 		if line.size():
-			draw_circle(line[-1],3,RES_COLORS[r],true,-1,true)
+			ui.draw_circle(line[-1],3,ui.RES_COLORS[r],true,-1,true)
 
 func sources(rect):
 	var r = analysis.current
@@ -345,8 +428,8 @@ func sources(rect):
 	var x = rect.position.x
 	var y = rect.position.y
 	var w = rect.size.x
-	label(RES_NAMES[r]+"  /  累计来源",x,y,18,RES_COLORS[r])
-	label("实得 "+number(t.earned)+"     损失 "+number(t.lost),x,y+2,14,DIM,w,2)
+	ui.label(ui.RES_NAMES[r]+"  /  累计来源",x,y,18,ui.RES_COLORS[r])
+	ui.label("实得 "+ui.number(t.earned)+"     损失 "+ui.number(t.lost),x,y+2,14,ui.DIM,w,2)
 	y+=43
 	var tree = {}
 	for path in t.sources:
@@ -378,27 +461,27 @@ func sources(rect):
 	for j in range(source_scroll,mini(rows.size(),source_scroll+limit)):
 		var row = rows[j]
 		var ratio = row[1]/t.earned if t.earned>0 else 0.0
-		label(row[0],x+row[2]*14,y+5,14,TEXT,146)
-		label(number(row[1]),x+w-110,y+5,15,TEXT,110,2,mono)
-		label("%.1f%%" % (ratio*100),x+145,y+6,14,DIM,65,2,mono)
-		fill(Rect2(x+222,y+13,w-346,6),EDGE)
-		fill(Rect2(x+222,y+13,(w-346)*ratio,6),RES_COLORS[r])
+		ui.label(row[0],x+row[2]*14,y+5,14,ui.TEXT,146)
+		ui.label(ui.number(row[1]),x+w-110,y+5,15,ui.TEXT,110,2,ui.mono)
+		ui.label("%.1f%%" % (ratio*100),x+145,y+6,14,ui.DIM,65,2,ui.mono)
+		ui.fill(Rect2(x+222,y+13,w-346,6),ui.EDGE)
+		ui.fill(Rect2(x+222,y+13,(w-346)*ratio,6),ui.RES_COLORS[r])
 		if row[3]:
-			actions.append([Rect2(x,y,w,36),flip.bind(analysis.folded,row[3]),"展开或折叠来源"])
+			ui.actions.append([Rect2(x,y,w,36),flip.bind(analysis.folded,row[3]),"展开或折叠来源"])
 		y+=39
 	if source_limit>0:
-		fill(Rect2(rect.end.x-2,source_area.position.y+(source_area.size.y-40)*source_scroll/source_limit,2,40),DIM)
+		ui.fill(Rect2(rect.end.x-2,source_area.position.y+(source_area.size.y-40)*source_scroll/source_limit,2,40),ui.DIM)
 
 func summary(rect):
 	var r = analysis.current
 	var t = game.stats.totals[r]
 	var names = ["累计获得量","累计消耗量","累计 Bug 损失","最高每秒产量","最高持有量","累计生产次数"]
 	var fields = ["earned","spent","lost","peak","maximum","count"]
-	label(RES_NAMES[r]+"  /  历史统计",rect.position.x,rect.position.y,18,RES_COLORS[r])
+	ui.label(ui.RES_NAMES[r]+"  /  历史统计",rect.position.x,rect.position.y,18,ui.RES_COLORS[r])
 	var cell = Vector2(rect.size.x/2,(rect.size.y-100)/3)
 	for i in fields.size():
 		var pos = rect.position+Vector2(0,44)+cell*Vector2(i%2,floori(i/2.0))
-		fill(Rect2(pos,cell-Vector2(8,8)),INK,EDGE)
-		label(names[i],pos.x+16,pos.y+12,14,DIM)
-		label(number(t[fields[i]]),pos.x+16,pos.y+cell.y*0.45,22,TEXT,-1,0,mono)
-	button(Rect2(rect.position.x,rect.end.y-44,235,34),"查看来源与窗口累计贡献  →",set_page.bind(1))
+		ui.fill(Rect2(pos,cell-Vector2(8,8)),ui.INK,ui.EDGE)
+		ui.label(names[i],pos.x+16,pos.y+12,14,ui.DIM)
+		ui.label(ui.number(t[fields[i]]),pos.x+16,pos.y+cell.y*0.45,22,ui.TEXT,-1,0,ui.mono)
+	ui.button(Rect2(rect.position.x,rect.end.y-44,235,34),"查看来源与窗口累计贡献  →",set_page.bind(1))

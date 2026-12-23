@@ -1,4 +1,4 @@
-extends "res://effects/effects.gd"
+extends "res://desktop/application.gd"
 
 const Model = preload("res://apps/calculator/calculator_model.gd")
 const CALC_PAGES = ["实时计算","模拟计算","收益分析","变化曲线"]
@@ -9,8 +9,6 @@ const SYMBOLS = {"M":"熟练度 · 总和开平方","B":"额外生产规模 · �
 	"C":"迭代次数 · 取平方","X":"资源指数 · 由频率决定","F":"频率 Hz","N":"参与图形的点数","D":"Bug 扣减 · 每个扣 1"}
 var model = Model.new()
 var calc_page = 0
-var calc_pinned = false
-var calc_speed = 1.0
 var calc_live = {}
 var calc_sim = {}
 var calc_frozen = false
@@ -49,8 +47,42 @@ var calc_log = false
 var jump_to = ""
 var jump_after = 0
 
+func setup():
+	id = "core.calculator"
+	title = "资源计算器"
+	minimum = Vector2(760,600)
+	var extent = Vector2(1400,900)
+	rect = Rect2((ui.size-extent).max(Vector2.ZERO)/2,extent)
+	pinnable = true
+
+func validate(saved,candidate):
+	return valid_calculator(saved.get("calculator",{}))
+
+func save(state):
+	state["calculator"] = calc_save()
+
+func restore(saved,cfg):
+	calc_restore(saved.get("calculator",{}))
+
+func close():
+	calc_page_change(0)
+	cancel_modal()
+	if is_instance_valid(calc_files):
+		calc_files.hide()
+
+func dispose():
+	calc_dialog.clear()
+	if is_instance_valid(calc_editor):
+		calc_editor.queue_free()
+	if is_instance_valid(calc_files):
+		if calc_files.file_selected.is_connected(calc_file_selected):
+			calc_files.file_selected.disconnect(calc_file_selected)
+		calc_files.queue_free()
+	calc_editor = null
+	calc_files = null
+
 func calc_save():
-	return {"digits":calc_digits,"refresh":calc_refresh,"pinned":calc_pinned,
+	return {"digits":calc_digits,"refresh":calc_refresh,"pinned":pinned,
 		"simulation":calc_sim,"presets":calc_presets,"unlimited":calc_unlimited,
 		"resources":calc_resources,"options":calc_options,"range":calc_range,
 		"axis":calc_axis,"secondary":calc_axis_b,"metric":calc_metric,"log":calc_log}
@@ -104,7 +136,7 @@ func calc_restore(saved):
 	calc_presets = saved.get("presets",{})
 	calc_digits = saved.get("digits",4)
 	calc_refresh = saved.get("refresh",1)
-	calc_pinned = saved.get("pinned",false)
+	pinned = saved.get("pinned",false)
 	calc_unlimited = saved.get("unlimited",true)
 	calc_resources = saved.get("resources",[0])
 	calc_options = saved.get("options",{"mode":1,"thought":true,"illusion":true})
@@ -121,20 +153,17 @@ func calc_restore(saved):
 	calc_hits.clear()
 	calc_time = 0
 	calc_dirty = true
-	close_calc_dialog()
+	cancel_modal()
 
 func calc_page_change(page):
 	jump_to = ""
-	if page==1 and not simulation_paused:
+	if page==1 and not ui.simulation_paused:
 		if not calc_sim:
 			calc_sim = model.snapshot(game)
 		capture_rates()
-		calc_speed = game.speed
-		game.speed = 0
-		simulation_paused = true
-	elif page==0 and simulation_paused:
-		game.speed = calc_speed
-		simulation_paused = false
+		ui.pause_simulation()
+	elif page==0 and ui.simulation_paused:
+		ui.resume_simulation()
 	calc_page = page
 	calc_scroll = 0
 	calc_side = 0
@@ -148,10 +177,10 @@ func open_calculator(r):
 	calc_resources = [r]
 	calc_frozen = false
 	calc_page_change(0)
-	Callable(self,"open_window").call(CALCULATOR)
+	ui.open_window(title)
 
 func calc_parameters():
-	return calc_sim if simulation_paused else calc_live
+	return calc_sim if ui.simulation_paused else calc_live
 
 func capture_rates():
 	calc_rates = [game.stats.rate(0),game.stats.rate(1)]
@@ -160,7 +189,7 @@ func capture_rates():
 
 func calc_update():
 	var now = Time.get_ticks_msec()
-	if not simulation_paused and (not calc_live or (not calc_frozen and now>=calc_time)):
+	if not ui.simulation_paused and (not calc_live or (not calc_frozen and now>=calc_time)):
 		var p = model.snapshot(game)
 		capture_rates()
 		calc_time = now + int(CALC_REFRESH[calc_refresh]*1000)
@@ -223,7 +252,7 @@ func calc_bump(key,direction):
 
 func calc_use(p):
 	if not p:
-		notify_user("参数格式无效")
+		ui.notify_user("参数格式无效")
 		return
 	calc_sim = p.duplicate()
 	if not calc_unlimited:
@@ -250,14 +279,14 @@ func try_learning():
 	calc_use(p)
 	calc_group = 3
 	if not calc_sim["装备自迭代"]:
-		notify_user("内存或格子不足，可在解除限制后模拟装备")
+		ui.notify_user("内存或格子不足，可在解除限制后模拟装备")
 
-func calc_dialog_active():
+func modal_active():
 	return not calc_dialog.is_empty()
 
-func close_calc_dialog():
+func cancel_modal():
 	calc_dialog = {}
-	actions.clear()
+	ui.actions.clear()
 	if is_instance_valid(calc_editor):
 		calc_editor.hide()
 		calc_editor.release_focus()
@@ -265,12 +294,12 @@ func close_calc_dialog():
 func ask_text(title,value,callback):
 	if not is_instance_valid(calc_editor):
 		calc_editor = LineEdit.new()
-		add_child(calc_editor)
+		ui.add_child(calc_editor)
 		calc_editor.max_length = 64
-		calc_editor.add_theme_font_override("font",face)
+		calc_editor.add_theme_font_override("font",ui.face)
 		calc_editor.text_submitted.connect(submit_calc_text)
 	calc_dialog = {"title":title,"callback":callback}
-	actions.clear()
+	ui.actions.clear()
 	calc_editor.text = str(value)
 	calc_editor.show()
 	calc_editor.grab_focus.call_deferred()
@@ -280,7 +309,7 @@ func submit_calc_text(value):
 	if not calc_dialog.has("callback"):
 		return
 	var fn = calc_dialog.callback
-	close_calc_dialog()
+	cancel_modal()
 	fn.call(value.strip_edges())
 
 func ask_number(title,value,callback):
@@ -288,41 +317,41 @@ func ask_number(title,value,callback):
 		if s.is_valid_float() and is_finite(s.to_float()):
 			callback.call(s.to_float())
 		else:
-			notify_user("请输入有限数值")
+			ui.notify_user("请输入有限数值")
 	)
 
 func ask_choices(title,choices,callback):
 	calc_dialog = {"title":title,"list":choices,"callback":callback,"scroll":0}
-	actions.clear()
+	ui.actions.clear()
 
-func scroll_choices(step):
+func scroll_modal(step):
 	if calc_dialog.has("list"):
 		calc_dialog.scroll = clampi(calc_dialog.scroll+step,0,maxi(0,calc_dialog.list.size()-12))
 
 func calc_pick(value):
 	var fn = calc_dialog.callback
-	close_calc_dialog()
+	cancel_modal()
 	fn.call(value)
 
-func draw_calc_dialog():
-	actions.clear()
-	fill(Rect2(Vector2.ZERO,size),Color(0,0,0,0.65))
+func draw_modal():
+	ui.actions.clear()
+	ui.fill(Rect2(Vector2.ZERO,ui.size),Color(0,0,0,0.65))
 	var listing = calc_dialog.has("list")
 	var height = 104+mini(12,calc_dialog.list.size())*33 if listing else 176
-	var p = (size-Vector2(460,height))/2
-	fill(Rect2(p,Vector2(460,height)),PANEL,EDGE)
-	label(calc_dialog.title,p.x+20,p.y+15,17,GREEN,415)
+	var p = (ui.size-Vector2(460,height))/2
+	ui.fill(Rect2(p,Vector2(460,height)),ui.PANEL,ui.EDGE)
+	ui.label(calc_dialog.title,p.x+20,p.y+15,17,ui.GREEN,415)
 	if listing:
 		for i in mini(12,calc_dialog.list.size()):
 			var index = calc_dialog.scroll+i
-			button(Rect2(p.x+20,p.y+49+i*33,420,30),calc_dialog.list[index],calc_pick.bind(index))
+			ui.button(Rect2(p.x+20,p.y+49+i*33,420,30),calc_dialog.list[index],calc_pick.bind(index))
 		if calc_dialog.list.size()>12:
-			label("%d–%d / %d   滚轮翻页" % [calc_dialog.scroll+1,calc_dialog.scroll+12,calc_dialog.list.size()],p.x+20,p.y+height-40,14,DIM)
+			ui.label("%d–%d / %d   滚轮翻页" % [calc_dialog.scroll+1,calc_dialog.scroll+12,calc_dialog.list.size()],p.x+20,p.y+height-40,14,ui.DIM)
 	else:
 		calc_editor.position = p+Vector2(20,57)
 		calc_editor.size = Vector2(420,39)
-		button(Rect2(p.x+214,p.y+height-48,106,32),"确认",func(): submit_calc_text(calc_editor.text),true)
-	button(Rect2(p.x+334,p.y+height-48,106,32),"取消",close_calc_dialog)
+		ui.button(Rect2(p.x+214,p.y+height-48,106,32),"确认",func(): submit_calc_text(calc_editor.text),true)
+	ui.button(Rect2(p.x+334,p.y+height-48,106,32),"取消",cancel_modal)
 
 func calc_preset(index):
 	if index>=BUILT_INS.size():
@@ -346,15 +375,15 @@ func calc_preset(index):
 
 func save_preset(title):
 	if not title or title in BUILT_INS:
-		notify_user("请使用有效的自定义名称")
+		ui.notify_user("请使用有效的自定义名称")
 		return
 	calc_presets[title] = calc_sim.duplicate()
-	notify_user("已保存方案 · "+title)
+	ui.notify_user("已保存方案 · "+title)
 
 func calc_file(exporting):
 	if not is_instance_valid(calc_files):
 		calc_files = FileDialog.new()
-		add_child(calc_files)
+		ui.add_child(calc_files)
 		calc_files.access = FileDialog.ACCESS_FILESYSTEM
 		calc_files.filters = PackedStringArray(["*.json ; JSON"])
 		calc_files.use_native_dialog = true
@@ -375,9 +404,9 @@ func calc_file_selected(path):
 			var ok = file.get_error()==OK
 			file.close()
 			if ok and DirAccess.rename_absolute(path+".tmp",path)==OK:
-				notify_user("已导出模拟参数")
+				ui.notify_user("已导出模拟参数")
 				return
-		notify_user("导出失败")
+		ui.notify_user("导出失败")
 		return
 	var file = FileAccess.open(path,FileAccess.READ)
 	if file and file.get_length()<=1048576:
@@ -386,14 +415,14 @@ func calc_file_selected(path):
 			var p = model.clean(json.data.get("parameters"))
 			if p:
 				calc_use(p)
-				notify_user("已导入模拟参数")
+				ui.notify_user("已导入模拟参数")
 				return
-	notify_user("请选择有效的资源计算器 JSON 方案")
+	ui.notify_user("请选择有效的资源计算器 JSON 方案")
 
 func calc_variable(r,symbol):
 	var key = {"D":"bugs","N":"points","F":"hz"}.get(symbol,Model.NAMES[r]+symbol)
 	if symbol=="D" and calc_sim.skip:
-		notify_user("已忽略 Bug 损失，请先关闭该选项")
+		ui.notify_user("已忽略 Bug 损失，请先关闭该选项")
 		return
 	var value = calc_results[r][symbol]
 	if model.specs.has("mode"+key):
@@ -402,7 +431,7 @@ func calc_variable(r,symbol):
 			value = calc_sim[key]
 	ask_number(Model.NAMES[r]+" · "+SYMBOLS[symbol],value,func(v): calc_edit(key,v))
 
-func calculator_input(event,pos):
+func input(event,pos):
 	if pos.y<0:
 		return false
 	var wheel = event.button_index in [4,5]
@@ -412,18 +441,18 @@ func calculator_input(event,pos):
 			continue
 		if event.button_index==2 and hit.has("copy"):
 			DisplayServer.clipboard_set(hit.copy)
-			notify_user("已复制")
+			ui.notify_user("已复制")
 			return true
 		if wheel and hit.has("key"):
 			calc_bump(hit.key,1 if event.button_index==4 else -1)
 			return true
 		if event.button_index==1 and hit.has("symbol"):
-			if event.double_click and simulation_paused:
+			if event.double_click and ui.simulation_paused:
 				jump_to = ""
 				calc_variable(hit.r,hit.symbol)
 			else:
 				jump_to = hit.symbol
-				jump_after = Time.get_ticks_msec()+(450 if simulation_paused else 0)
+				jump_after = Time.get_ticks_msec()+(450 if ui.simulation_paused else 0)
 			return true
 	if wheel:
 		var delta = -1 if event.button_index==4 else 1

@@ -1,5 +1,17 @@
-extends "res://apps/apps.gd"
+extends "res://ui/surface.gd"
 
+const Game = preload("res://core/game.gd")
+var game = Game.new()
+var sound = preload("res://audio/sound.gd").new()
+var prefs = {"缩放":100,"飞行动画":true,"吸附":true,"飘字":true,"自动粒子":true,"音效":true,"扫描线":true,"背景":0}
+var displayed = [0.0,0.0]
+var board_areas = {}
+var icon_flash = [0.0,0.0,0.0]
+var switch_flash = [0.0,0.0]
+var stage_flash = 0.0
+var stage_seen = 0
+var auto_paths = {}
+var bug_flash = 0.0
 var registry = preload("res://desktop/window_registry.gd").new()
 const HEADER = 36
 const ICON_CENTER = Vector2(43,31)
@@ -21,13 +33,9 @@ func frame(id):
 	return Rect2(Vector2.ZERO,size) if windows[id].max else windows[id].r
 
 func update_targets():
-	var r = frame("资源")
-	resource_layout(r.size.x,r.size.y-HEADER)
-	for i in 3:
-		if not order.has("资源") or windows["资源"].mini:
-			destinations[i] = icons["资源"]+ICON_CENTER
-		else:
-			destinations[i] = r.position+Vector2(0,HEADER)+resource_centers.get(i,r.size/2)
+	var resources = registry.find("core.resources")
+	if resources:
+		resources.update_targets(destinations)
 
 func finish_flights():
 	particles.clear()
@@ -53,17 +61,21 @@ func release_shape(index):
 			shape.age = maxf(shape.age,game.cfg.board.hold)
 
 func produce(index,path,gains,auto,critical,losses):
-	var id = registry.boards[index]
+	var board = registry.find("core.board."+str(index))
+	if not board or not registry.find("core.resources"):
+		finish_flights()
+		return
+	var id = board.title
 	var pos = icons[id]+ICON_CENTER
 	var arm = Vector2.ZERO
 	var rad = game.cfg.point_radius
 	if not windows[id].mini and board_areas.has(index):
 		var area = board_areas[index]
-		var a = point_pos(area,path.front())
-		var b = point_pos(area,path.back())
+		var a = board.point_pos(area,path.front())
+		var b = board.point_pos(area,path.back())
 		pos = frame(id).position+Vector2(0,HEADER)+(a+b)/2
 		arm = (b-a)/2
-		rad = radius(area)
+		rad = board.radius(area)
 	elif not game.data.boards[1].count and game.data.boards[0].count==1:
 		pos = size/2
 	if auto:
@@ -270,9 +282,19 @@ func draw_effects(id):
 		if p.vel.length_squared()>420000:
 			draw_line(p.pos-p.vel*0.019,p.pos,Color(RES_COLORS[p.r],0.27),maxf(1,rad*0.6),true)
 		resource_shape(p.r,p.pos,rad,p.angle)
-	if id=="资源" and bug_flash>0:
+	if registry.apps[id].id=="core.resources" and bug_flash>0:
 		var pos = destinations[2]
 		for j in 9:
 			var flicker = sin(j*57+bug_flash*120)
 			var c = [RED,AQUA,GREEN][j%3]
 			fill(Rect2(pos+Vector2(flicker*16-10,(j-4)*3),Vector2(15+7*flicker,2)),Color(c,bug_flash*2.5))
+
+func rate_text(r):
+	var value = game.stats.rate(r)
+	return ("+" if value > 0 else "")+number(value)+"/s"
+
+func rate_hint(r):
+	var stats = game.stats
+	var made = stats.rate(r,stats.earned_column)
+	var lost = stats.rate(r,stats.lost_column)
+	return "原产 "+number(made+lost)+"   损失 "+number(lost)+"   实得 "+number(made)+"   消耗 "+number(stats.rate(r,stats.spent_column))+"   净增 "+rate_text(r)

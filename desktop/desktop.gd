@@ -1,4 +1,20 @@
-extends "res://apps/calculator/calculator.gd"
+extends "res://effects/effects.gd"
+
+var slot = 1
+var note = ""
+var note_time = 0.0
+var dragging = ""
+var drag_id = ""
+var drag_origin = Vector2.ZERO
+var drag_data
+var held = {}
+var selected = "感知+"
+var item_key = "代码优化"
+var focus_kind = 0
+var simulation_paused = false
+var resume_speed = 1.0
+var saved_preferences = {}
+var background_colors = [Color("050e0c"),Color("010503"),Color("0c161e"),Color("18201e")]
 
 const ICON_SIZE = Vector2(86,84)
 const GRID = Vector2(96,96)
@@ -36,10 +52,122 @@ func _ready():
 		var active = cfg.get_value("save","slot",1)
 		if active is int:
 			slot = clampi(active,1,3)
-		restore_display(cfg.get_value("analysis","display",{}))
 	adapt_screen()
-	registry.install(self,size,content_packs)
+	registry.install(self,content_packs)
+	for app in registry.apps.values():
+		if app.has_method("configure"):
+			app.configure(cfg)
 	load_slot()
+
+func notify_user(message):
+	note = message
+	note_time = 2.5
+
+func choose_item(key):
+	item_key = key
+
+func begin_upgrade(key,amount,rect):
+	game.request("level",[key,amount])
+	held = {"key":key,"delta":amount,"rect":rect,"window":drag_id,"age":0.0,"next":0.4}
+
+func pause_simulation():
+	if not simulation_paused:
+		resume_speed = game.speed
+		game.speed = 0
+		simulation_paused = true
+
+func resume_simulation():
+	if simulation_paused:
+		game.speed = resume_speed
+		simulation_clock = Time.get_ticks_usec()
+		simulation_paused = false
+
+func first_free_icon(title):
+	var rows = int(last_cell().y)+1
+	for j in registry.icon_order.size():
+		var candidate = ORIGIN+GRID*Vector2(floori(float(j)/rows),j%rows)
+		var free = true
+		for other in icons:
+			if other!=title and icons[other].distance_to(candidate)<75:
+				free = false
+				break
+		if free:
+			return candidate
+	return ORIGIN
+
+func launch(id):
+	if registry.by_id.has(id):
+		open_window(registry.by_id[id])
+
+# Startup registration precedes slot selection. Later installs attach only
+# their own window, without reinstalling or resetting the other applications.
+func install_app(app):
+	if not registry.register(app,self):
+		return false
+	if not active_store:
+		return true
+	var cfg = ConfigFile.new()
+	cfg.load(user_file("active.cfg"))
+	if app.has_method("configure"):
+		app.configure(cfg)
+	if not app.validate(saved_preferences,game):
+		registry.unregister(app)
+		return false
+	var missing = saved_preferences.get("missing_windows",{})
+	var previous = {}
+	for name in missing.keys():
+		if missing[name].id == app.id:
+			previous = missing[name]
+			missing.erase(name)
+			break
+	var title = app.title
+	windows[title] = previous.get("windows",{"r":app.rect,"mini":false,"max":false})
+	icons[title] = previous.get("icons",first_free_icon(title))
+	icon_stack.append(title)
+	if app.has_method("prepare"):
+		app.prepare(game)
+	app.restore(saved_preferences,cfg)
+	if app.opened:
+		open_window(title)
+	if app.has_method("sync"):
+		app.sync()
+	fit_windows()
+	return true
+
+func remove_app(id):
+	var app = registry.find(id)
+	if not app:
+		return false
+	var title = app.title
+	if active_store:
+		app.save(saved_preferences)
+		var cfg = ConfigFile.new()
+		cfg.load(user_file("active.cfg"))
+		app.save_config(cfg)
+		cfg.save(user_file("active.cfg"))
+		var missing = saved_preferences.get("missing_windows",{})
+		missing[title] = {"id":id,"windows":windows[title],"icons":icons[title]}
+		saved_preferences["missing_windows"] = missing
+	close_app(title)
+	actions.clear()
+	if drag_id == title or (dragging == "icon" and drag_data.has(title)):
+		dragging = ""
+		held.clear()
+	selected_icons.erase(title)
+	icon_stack.erase(title)
+	icons.erase(title)
+	windows.erase(title)
+	registry.unregister(app)
+	if app.effect_layer:
+		finish_flights()
+	return true
+
+func modal_app():
+	for title in order:
+		var app = registry.apps[title]
+		if app.has_method("modal_active") and app.modal_active():
+			return app
+	return null
 
 func user_file(name):
 	return "user://"+("test_010_" if test_mode else "")+name
@@ -64,7 +192,6 @@ func toggle_preference(key):
 		finish_flights()
 
 func reset_layout():
-	registry.install(self,size,content_packs)
 	order = registry.initial.duplicate()
 	icon_stack = registry.icon_order.duplicate()
 	windows = {}
@@ -148,21 +275,17 @@ func drop_icons(pos):
 	icon_motion = 0.1
 
 func sync_windows():
-	for i in registry.boards.size():
-		var title = registry.boards[i]
-		if i>=game.board_count():
-			order.erase(title)
-		elif not order.has(title):
-			open_window(title)
+	for app in registry.apps.values():
+		if app.has_method("sync"):
+			app.sync()
 	if not game.level("微观世界"):
 		for win in windows.values():
 			win.mini = false
-	reveal_tabs()
 
 func restack():
 	var pinned = []
 	for id in order:
-		if (id==ANALYZER and display_options.pinned) or (id==CALCULATOR and calc_pinned):
+		if registry.apps[id].pinned:
 			pinned.append(id)
 	for id in pinned:
 		order.erase(id)
@@ -171,10 +294,13 @@ func restack():
 func open_window(id):
 	if not windows.has(id):
 		return
+	var opening = not order.has(id)
 	windows[id].mini = false
 	order.erase(id)
 	order.append(id)
 	restack()
+	if opening:
+		registry.apps[id].open()
 
 func minimize(id):
 	windows[id].mini = true
@@ -187,16 +313,15 @@ func maximize(id):
 func close_app(id):
 	if id not in order:
 		return
-	var handlers = registry.apps[id].handlers
-	if handlers.has("close"):
-		handlers.close.call()
 	order.erase(id)
+	registry.apps[id].close()
+	if drag_id == id:
+		held.clear()
+		dragging = ""
 
 func pin(id):
-	if id==CALCULATOR:
-		calc_pinned = not calc_pinned
-	else:
-		display_options.pinned = not display_options.pinned
+	var app = registry.apps[id]
+	app.pinned = not app.pinned
 	restack()
 
 func draw_window(id):
@@ -211,19 +336,19 @@ func draw_window(id):
 	fill(r,PANEL,GREEN if active else EDGE)
 	fill(Rect2(x+1,y+1,w-2,HEADER-2),Color("173d2e") if active else Color("10261e"))
 	glyph(id,Vector2(x+22,y+18),GREEN)
-	var title = "点阵" if registry.boards.has(id) and (w<450 or h<366) else id
+	var title = registry.apps[id].window_title(w,h)
 	label(title,x+44,y+6,16,TEXT)
 	var right=x+w-35
-	if not registry.boards.has(id):
+	if registry.apps[id].closable:
 		button(Rect2(right,y+2,32,32),"×",close_app.bind(id),false,true,"关闭")
 		right-=34
 	button(Rect2(right,y+2,32,32),"□",maximize.bind(id),false,true,"还原" if win.max else "最大化")
 	if game.level("微观世界"):
 		right-=34
 		button(Rect2(right,y+2,32,32),"−",minimize.bind(id),false,true,"最小化")
-	if id in [ANALYZER,CALCULATOR]:
+	if registry.apps[id].pinnable:
 		right-=34
-		var pinned = calc_pinned if id==CALCULATOR else display_options.pinned
+		var pinned = registry.apps[id].pinned
 		button(Rect2(right,y+2,32,32),"",pin.bind(id),pinned,true,"取消置顶" if pinned else "置顶")
 		var c = INK if pinned else GREEN
 		var p = Vector2(right+16,y+16)
@@ -234,9 +359,7 @@ func draw_window(id):
 	var start=actions.size()
 	draw_set_transform(offset)
 	hover-=offset
-	if id==ANALYZER:
-		analyzer_origin = offset
-	registry.apps[id].draw.call(w,h-HEADER)
+	registry.apps[id].draw(w,h-HEADER)
 	hover+=offset
 	draw_set_transform(Vector2.ZERO)
 	for i in range(start,actions.size()):
@@ -246,7 +369,7 @@ func draw_window(id):
 			draw_line(r.end-Vector2(length,3),r.end-Vector2(3,length),DIM)
 
 func icon_visible(id):
-	return not registry.boards.has(id) or (order.has(id) and windows[id].mini)
+	return not registry.apps[id].icon_on_minimize or (order.has(id) and windows[id].mini)
 
 func draw_icon(id):
 	var pos = icon_position(id)
@@ -282,15 +405,15 @@ func _draw():
 	for id in icon_stack:
 		if icon_visible(id):
 			draw_icon(id)
-	for id in registry.boards+["资源"]:
-		if windows[id].mini or not order.has(id):
+	for id in registry.icon_order:
+		if registry.apps[id].effect_layer and (windows[id].mini or not order.has(id)):
 			draw_effects(id)
 	for id in order:
 		if windows[id].mini:
 			continue
 		actions.append([frame(id),Callable(),""])
 		draw_window(id)
-		if registry.boards.has(id) or id=="资源":
+		if registry.apps[id].effect_layer:
 			draw_effects(id)
 	if prefs["扫描线"]:
 		for y in range(0,int(size.y),4):
@@ -302,10 +425,11 @@ func _draw():
 	if menu.x>=0:
 		fill(Rect2(menu,Vector2(152,49)),PANEL,EDGE)
 		label("暂无可用操作",menu.x+19,menu.y+13,14,DIM)
+	var modal = modal_app()
 	if reset_target:
 		draw_reset()
-	elif calc_dialog_active():
-		draw_calc_dialog()
+	elif modal:
+		modal.draw_modal()
 	var act=action_at(hover)
 	if act and act[2] and not dragging:
 		var width = minf(size.x-8,face.get_string_size(act[2],0,-1,14).x+24)
@@ -315,30 +439,6 @@ func _draw():
 	if note_time>0:
 		fill(Rect2(size.x/2-200,size.y-49,400,38),INK,EDGE)
 		label(note,size.x/2-200,size.y-41,15,GREEN,400,1)
-
-func start_pan():
-	dragging="pan"
-	drag_data=pan
-
-func start_drawing(index):
-	dragging="draw"
-	drag_data=index
-	touch_point(drag_origin,index)
-
-func touch_point(pos,index):
-	var id = registry.boards[index]
-	if top_at(pos)!=id:
-		return
-	var local=pos-frame(id).position-Vector2(0,HEADER)
-	var nearest=nearest_point(board_areas[index],local)
-	if nearest>=0:
-		var board = game.data.boards[index]
-		var previous = board.count
-		if not board.selection.has(nearest) and game.speed>0:
-			release_shape(index)
-		game.select(index,nearest)
-		if board.count>previous:
-			dragging=""
 
 func top_at(pos):
 	for i in range(order.size()-1,-1,-1):
@@ -368,8 +468,9 @@ func release(pos):
 		fit_windows()
 	elif dragging=="move" and pos.y<=1 and drag_origin.distance_to(pos)>5:
 		windows[drag_id].max=true
-	if moving_resource>=0:
-		move_resource(pos-frame(ANALYZER).position-Vector2(0,HEADER))
+	var app = registry.apps.get(drag_id)
+	if app and app.has_method("release"):
+		app.release(pos)
 	dragging=""
 	held.clear()
 
@@ -382,16 +483,18 @@ func _input(event):
 		return
 	if (event is InputEventMouseButton and event.pressed) or (event is InputEventMouseMotion and dragging=="draw"):
 		step_simulation(true)
-	if reset_target or calc_dialog_active():
+	var modal = modal_app()
+	if reset_target or modal:
 		if event is InputEventKey and event.pressed and event.keycode==KEY_ESCAPE:
 			reset_target = 0
-			close_calc_dialog()
+			if modal:
+				modal.cancel_modal()
 		if event is InputEventMouseButton and event.pressed:
 			var modal_action = action_at(event.position/scale)
 			if event.button_index==1 and modal_action and modal_action[1].is_valid():
 				modal_action[1].call()
-			elif event.button_index in [4,5]:
-				scroll_choices(1 if event.button_index==5 else -1)
+			elif modal and event.button_index in [4,5]:
+				modal.scroll_modal(1 if event.button_index==5 else -1)
 		return
 	if event is InputEventKey and event.pressed and event.keycode==KEY_ESCAPE:
 		menu=Vector2(-1,-1)
@@ -414,26 +517,15 @@ func _input(event):
 		return
 	var id = top_at(pos)
 	var local = pos-frame(id).position-Vector2(0,HEADER) if id else pos
-	if id and registry.apps[id].handlers.has("input"):
-		if registry.apps[id].handlers.input.call(event,local):
-			if event.button_index==1:
-				open_window(id)
-			return
+	if id and registry.apps[id].input(event,local):
+		if event.button_index==1:
+			open_window(id)
+		return
 	if event.button_index==2:
 		menu=pos.min(size-Vector2(152,49))
 		return
 	if menu.x>=0:
 		menu=Vector2(-1,-1)
-		return
-	if event.button_index in [4,5]:
-		var step = 1 if event.button_index==4 else -1
-		if id=="科技树" and tree_area.has_point(local):
-			zoom=clampf(zoom+0.1*step,0.9,1.6)
-		if id==ANALYZER:
-			if plot_rect.has_point(local):
-				option("span",clampf(display_options.span*pow(0.8,step),1,86400))
-			elif source_area.has_point(local):
-				source_scroll = clampi(source_scroll-step,0,source_limit)
 		return
 	if event.button_index!=1:
 		return
@@ -473,9 +565,6 @@ func _input(event):
 func drag(pos,alt):
 	var delta=pos-drag_origin
 	match dragging:
-		"draw":
-			if game.level("连续"):
-				touch_point(pos,drag_data)
 		"icon":
 			drag_icons(delta)
 		"box":
@@ -484,13 +573,6 @@ func drag(pos,alt):
 			for id in registry.icon_order:
 				if icon_visible(id) and preview.intersects(Rect2(icons[id],ICON_SIZE)):
 					selected_icons.append(id)
-		"tab":
-			var r=frame("科技树")
-			var ix=clampi(int((pos.x-r.position.x-14)/tab_width),0,tab_order.size()-1)
-			tab_order.erase(drag_data)
-			tab_order.insert(ix,drag_data)
-		"pan":
-			pan=drag_data+delta
 		"resize":
 			preview=drag_data
 			var min_size = registry.apps[drag_id].minimum
@@ -513,6 +595,10 @@ func drag(pos,alt):
 				r.position+=snap_offset(r)
 			windows[drag_id].r=r
 			fit_windows()
+		_:
+			var app = registry.apps.get(drag_id)
+			if dragging and app and app.has_method("drag"):
+				app.drag(pos,delta)
 
 func snap_offset(rect):
 	var closest = Vector2(11,11)
@@ -580,14 +666,15 @@ func _process(delta):
 	frame_step=lerpf(frame_step,delta,0.12)
 	timer+=elapsed
 	note_time-=elapsed
-	tab_flash=maxf(0,tab_flash-delta)
 	stage_flash=maxf(0,stage_flash-delta)
 	sound.enabled=prefs["音效"]
 	step_simulation(not held.is_empty())
 	repeat_upgrade(delta)
 	if game.data.started:
 		game.stats.snapshot(game.data)
-		reveal_tabs()
+		for app in registry.apps.values():
+			if app.has_method("tick"):
+				app.tick(delta)
 		if game.level("内存记忆") and game.stage()>stage_seen:
 			stage_flash=0.6
 		stage_seen=game.stage()
@@ -599,6 +686,17 @@ func _process(delta):
 func slot_path(id=slot):
 	return user_file("slot_"+str(id)+".bin")
 
+func prepare_stats(candidate):
+	for app in registry.apps.values():
+		if app.has_method("prepare"):
+			app.prepare(candidate)
+
+func preferences():
+	var state = saved_preferences.duplicate()
+	for app in registry.apps.values():
+		app.save(state)
+	return state
+
 func prepare_slot(id):
 	var store = SlotStore.new(slot_path(id))
 	var saved = store.read()
@@ -607,15 +705,15 @@ func prepare_slot(id):
 	var candidate = Game.new(content_packs)
 	if not candidate.stats:
 		return null
-	candidate.stats.clock = display_options.clock
-	candidate.stats.period = display_options.interval
+	prepare_stats(candidate)
 	if saved:
 		if not registry.restore_titles(saved) or not SlotData.restore(saved,candidate):
 			return null
 		if not SlotLayout.valid(saved,candidate,registry.icon_order,background_colors.size()):
 			return null
-		if not valid_calculator(saved.get("calculator",{})):
-			return null
+		for app in registry.apps.values():
+			if not app.validate(saved,candidate):
+				return null
 	else:
 		candidate.stats.restore({},candidate.data)
 	store.writable = true
@@ -649,9 +747,8 @@ func confirm_reset():
 	var state = {}
 	var store = active_store
 	if id==slot:
-		remember_tree()
-		state = {"windows":windows.duplicate(true),"prefs":prefs,"icons":icons,"stack":icon_stack,
-			"analysis":analysis,"calculator":calc_save(),"trees":tab_states}
+		state = preferences()
+		state.merge({"windows":windows.duplicate(true),"prefs":prefs,"icons":icons.duplicate(),"stack":icon_stack})
 	else:
 		var target = prepare_slot(id)
 		if not target:
@@ -667,24 +764,21 @@ func confirm_reset():
 	var fresh = Game.new(content_packs)
 	var clean = {"version":2,"data":fresh.save_data(),"at":Time.get_unix_time_from_system(),
 		"window_ids":registry.identities(),"order":registry.initial.duplicate(),"tabs":[0],"windows":state.windows,
-		"prefs":state.prefs,"icons":state.icons,"trees":state.get("trees",{}),
-		"stack":state.get("stack",registry.icon_order.duplicate()),"calculator":state.get("calculator",{})}
-	var preferences = state.get("analysis",{}).duplicate(true)
-	preferences["current"] = 0
-	preferences["chosen"] = [0]
-	preferences["order"] = []
-	preferences["closed"] = []
-	clean["analysis"] = preferences
+		"prefs":state.prefs,"icons":state.icons,"stack":state.get("stack",registry.icon_order.duplicate())}
+	SlotLayout.retain_on_reset(state,clean)
+	for app in registry.apps.values():
+		app.reset(clean)
+	SlotLayout.include_missing(clean)
 	if not store.write(clean,true):
 		notify_user("写入失败或存档已变更，已取消清零")
 		return
 	if id==slot:
 		var ignore_loss = game.skip_loss
 		var force = game.force_thought
-		var previous_speed = calc_speed if simulation_paused else game.speed
-		fresh.stats.clock = display_options.clock
-		fresh.stats.period = display_options.interval
+		var previous_speed = resume_speed if simulation_paused else game.speed
+		prepare_stats(fresh)
 		fresh.stats.restore({},fresh.data)
+		registry.restore_titles(clean)
 		activate_slot(id,{"game":fresh,"store":store,"saved":clean})
 		game.skip_loss = ignore_loss
 		game.force_thought = force
@@ -697,13 +791,15 @@ func save_slot(show_message=true):
 	if not active_store:
 		return false
 	step_simulation()
-	remember_tree()
 	game.stats.snapshot(game.data,true)
-	var state = {"version":2,"data":game.save_data(),"windows":windows,"icons":icons,
-		"window_ids":registry.identities(),"order":order,"tabs":tab_order,"prefs":prefs,"at":Time.get_unix_time_from_system(),
-		"pending_time":game.timeline.pending,"random_state":game.random.state,"stats":game.stats.save(),"analysis":analysis,"trees":tab_states,
-		"tab":tab,"unread":unread,"item":item_key,"stack":icon_stack}
-	state["calculator"] = calc_save()
+	var state = {"version":2,"data":game.save_data(),"windows":windows.duplicate(),"icons":icons.duplicate(),
+		"window_ids":registry.identities(),"order":order,"prefs":prefs,"at":Time.get_unix_time_from_system(),
+		"pending_time":game.timeline.pending,"random_state":game.random.state,"stats":game.stats.save(),
+		"item":item_key,"stack":icon_stack}
+	state.merge(preferences(),true)
+	if not state.has("tabs"):
+		state["tabs"] = [0]
+	SlotLayout.include_missing(state)
 	if not game.timeline.pending.is_empty():
 		state["pending_debug"] = [game.skip_loss,game.force_thought]
 	if not active_store.write(state):
@@ -711,9 +807,10 @@ func save_slot(show_message=true):
 		notify_user("保存失败或存档已变更，原档已保留")
 		return false
 	var cfg = ConfigFile.new()
+	cfg.load(user_file("active.cfg"))
 	cfg.set_value("save","slot",slot)
-	cfg.set_value("analysis","display",display_options)
-	cfg.set_value("analysis","rect",windows[ANALYZER].r)
+	for app in registry.apps.values():
+		app.save_config(cfg)
 	cfg.save(user_file("active.cfg"))
 	timer=0.0
 	if show_message:
@@ -730,6 +827,8 @@ func load_slot():
 
 func activate_slot(slot_id,target):
 	if active_store:
+		for title in order.duplicate():
+			close_app(title)
 		game.produced.disconnect(produce)
 		game.changed.disconnect(sync_windows)
 		game.effect.disconnect(play_effect)
@@ -754,19 +853,16 @@ func activate_slot(slot_id,target):
 	game.changed.connect(sync_windows)
 	game.effect.connect(play_effect)
 	game.bug_acquired.connect(on_bug)
-	reset_analysis()
+	saved_preferences = SlotLayout.preferences(saved)
 	simulation_clock=Time.get_ticks_usec()
 	last_time=0
 	timer=0
-	tab_order=[0]
-	tab_states = {}
-	unread=[]
+	selected="感知+"
 	item_key="代码优化"
 	focus_kind=0
 	dragging=""
 	held.clear()
 	auto_delay=0.0
-	tab_flash=0.0
 	note_time=0.0
 	selected_icons.clear()
 	menu=Vector2(-1,-1)
@@ -786,35 +882,20 @@ func activate_slot(slot_id,target):
 		windows.merge(saved.windows,true)
 		icons.merge(saved.icons,true)
 		order=saved.order
-		tab_order=saved.tabs
 		icon_stack=saved.get("stack",icon_stack)
 		for id in registry.icon_order:
 			if not icon_stack.has(id):
 				icon_stack.append(id)
-		tab_states=saved.get("trees",{})
-		unread=saved.get("unread",[])
 		item_key=saved.get("item",item_key)
-		analysis.merge(saved.get("analysis",{}),true)
-		if saved.version==1:
-			icons[ANALYZER]=Vector2(12,10)
-			for j in 9:
-				var candidate = ORIGIN+Vector2(0,96*j)
-				var free = true
-				for other in registry.icon_order:
-					if other!=ANALYZER and icons[other].distance_to(candidate)<75:
-						free=false
-				if free:
-					icons[ANALYZER]=candidate
-					break
 		if game.data.started:
 			game.timeline.append_time(maxf(0,Time.get_unix_time_from_system()-saved.at),0.0)
 	var cfg=ConfigFile.new()
-	if cfg.load(user_file("active.cfg"))==OK:
-		var rect = cfg.get_value("analysis","rect",windows[ANALYZER].r)
-		if rect is Rect2 and rect.is_finite():
-			windows[ANALYZER].r = rect
-	restore_tree(saved.get("tab",0))
-	calc_restore(saved.get("calculator",{}))
+	cfg.load(user_file("active.cfg"))
+	for app in registry.apps.values():
+		app.restore(saved,cfg)
+	for title in order.duplicate():
+		if registry.apps.has(title):
+			registry.apps[title].open()
 	finish_flights()
 	fit_windows()
 	sync_windows()
@@ -842,6 +923,14 @@ func _notification(what):
 		held.clear()
 		dragging=""
 		preview=Rect2()
-		moving_resource=-1
+		for app in registry.apps.values():
+			if app.has_method("cancel_input"):
+				app.cancel_input()
 	if what==NOTIFICATION_WM_CLOSE_REQUEST and not test_mode:
 		save_slot(false)
+
+func _exit_tree():
+	for title in order.duplicate():
+		close_app(title)
+	for app in registry.apps.values():
+		app.dispose()
